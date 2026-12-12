@@ -8,6 +8,7 @@ mod cli_output;
 mod cli_patch;
 mod cli_read_ls;
 mod cli_style;
+mod cli_syntax;
 mod dev_rules;
 mod dev_rules_env;
 mod fs_bypass;

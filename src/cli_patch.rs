@@ -1,6 +1,6 @@
-use crate::cli_diff::{claude_header, claude_stat, render_hunk, DOT_BLUE};
+use crate::cli_diff::{claude_header, claude_stat, render_hunk, DOT_GREEN};
 use crate::cli_output::{check_cli_privacy, record_cli_metric};
-use crate::cli_style::{fmt_path, paint, CYAN, DIM, GREEN, RED};
+use crate::cli_style::{paint, DIM, GREEN, RED};
 use serde_json::{Map, Value};
 use std::fs;
 use std::io::{self, Read};
@@ -100,7 +100,7 @@ pub fn run_cli_patch(args: &[String]) -> i32 {
     for i in 0..resolved.len().saturating_sub(1) {
         if resolved[i].0 <= resolved[i + 1].1 { eprintln!("error: overlapping patch blocks"); return 1; }
     }
-    let (first_s, last_e) = (resolved.last().unwrap().0 + 1, resolved.first().unwrap().1 + 1);
+    let _ = (resolved.last().unwrap().0 + 1, resolved.first().unwrap().1 + 1);
     for (s_idx, e_idx, new_t) in resolved {
         let rep: Vec<String> = if new_t.is_empty() { Vec::new() } else { new_t.lines().map(String::from).collect() };
         lines.splice(s_idx..=e_idx, rep);
@@ -109,10 +109,9 @@ pub fn run_cli_patch(args: &[String]) -> i32 {
     if trail_nl && !updated.is_empty() { updated.push('\n'); }
     let syn = match validate_syntax(fpath, &updated) { Ok(s) => s, Err(e) => { eprintln!("error: {e}"); return 1; } };
     if let Err(e) = fs::write(fpath, &updated) { eprintln!("error: write {fpath}: {e}"); return 1; }
-    let rng = paint(CYAN, &format!("L{first_s}..L{last_e}"));
-    let sum = format!("{rng} · {} · {}", claude_stat(added_l, input_lines), paint(DIM, &format!("syntax:{syn}")));
-    let mut receipt = claude_header(DOT_BLUE, "Update", "PATCH", &fmt_path(fpath), &sum);
-    let hunk = render_hunk(&orig, &updated, 6);
+    let sum = if syn == "ok" { claude_stat(added_l, input_lines) } else { format!("{} {}", claude_stat(added_l, input_lines), paint(DIM, &format!("(syntax:{syn})"))) };
+    let mut receipt = claude_header(DOT_GREEN, "Update", fpath, &sum);
+    let hunk = render_hunk(&orig, &updated, 24);
     if !hunk.is_empty() { receipt.push('\n'); receipt.push_str(&hunk); }
     record_cli_metric("patch_anchor", orig.len(), receipt.len(), t0.elapsed().as_secs_f64() * 1000.0, false, Some(input_lines));
     println!("{receipt}");
@@ -182,9 +181,9 @@ pub fn run_cli_patch_json(args: &[String]) -> i32 {
     rendered.push('\n');
     if let Err(e) = fs::write(fpath, &rendered) { eprintln!("error: write {fpath}: {e}"); return 1; }
     let sum = format!("updated {} · deleted {}", paint(GREEN, &updated_n.to_string()), paint(RED, &removed_n.to_string()));
-    let mut receipt = claude_header(DOT_BLUE, "Update", "JSON", &fmt_path(fpath), &sum);
+    let mut receipt = claude_header(DOT_GREEN, "Update", fpath, &sum);
     for p in preview.iter().take(5) { receipt.push('\n'); receipt.push_str(p); }
-    let hunk = render_hunk(&orig, &rendered, 6);
+    let hunk = render_hunk(&orig, &rendered, 16);
     if !hunk.is_empty() { receipt.push('\n'); receipt.push_str(&hunk); }
     record_cli_metric("patch_json", orig.len(), receipt.len(), t0.elapsed().as_secs_f64() * 1000.0, false, None);
     println!("{receipt}");

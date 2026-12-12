@@ -1,0 +1,25 @@
+## [0.1.2] (2026-12-12)
+
+### 🚀 Features
+
+* **ui (`cli_diff.rs`, `cli_syntax.rs`):** match Claude Code native diff blocks 1:1 across `ek write`, `ek edit`, `ek patch`, `ek patch-json`, and `ek rm` — clean `● Write/Update/Delete(path)` headers with underlined workspace-relative paths, continuous full-row muted dark olive/wine tints (`#2b3826` / `#402329`), 3-line surrounding context, intra-hunk LCS unchanged-line preservation + word-span diff highlights, and zero-dep foreground syntax highlighting (comments, strings, YAML/JSON keys, keywords, numbers)
+* **release (`CHANGELOG.md`, `scripts/release-helper.py`, `release.yml`):** auto-tag and publish structured `CHANGELOG.md` release notes automatically whenever `Cargo.toml` version is bumped on `main` (with conventional-commit grouping fallback)
+
+## [0.1.1] (2026-12-12)
+
+### 🚀 Features
+
+* **ui (`cli_diff.rs`):** introduce numbered unified diff blocks and LCS line pairing for `write`, `edit`, `patch`, and `rm`
+
+### 🐞 Bug Fixes
+
+* **ci:** set `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24=true` across `ci.yml` and `release.yml` to eliminate GitHub Actions Node.js 20 deprecation warnings
+
+## [0.1.0] (2026-12-12)
+
+### 🚀 Features
+
+* **cli (`ek` CRUD):** initial standalone Rust release of `engineerkit-cli` (`ek ls`, `ek grep`, `ek read`, `ek write`, `ek edit`, `ek patch`, `ek patch-json`, `ek replace`, `ek rm`) with `:start-end` slice shorthand, `--outline` symbol extraction, SHA-1 tee condensing (`6,000–9,000` char budget), archive inspection (`.zip`/`.whl`/`.jar`/`.tar.*` with Windows `bsdtar` fallback), atomic syntax rollback, and `NO_COLOR`/`EK_COLOR` controls
+* **hooks (`ek hooks`):** unified 1-spawn lifecycle commands (`session-start`, `pre-invocation`, `user-prompt`, `pre-tool`, `post-tool`) covering `.ekignore` scout block (with multi-line heredoc stripping), `.env` privacy gate (`APPROVED:` token), write-integrity guards, and file/shell CLI routing (`~6–11ms` vs `~202ms` legacy Python spawns)
+* **telemetry (`sentry.rs`):** privacy-first opt-in Sentry Envelope v7 crash reporting (`SENTRY_DSN` env only — disabled by default) with fail-open hook recovery for both Claude Code and Google Antigravity
+* **release:** native 5-target GitHub Actions release matrix (`ek-linux-x86_64`, `ek-linux-aarch64`, `ek-darwin-arm64`, `ek-darwin-x86_64`, `ek-windows-x86_64.exe` + `mise` `ubi:` archives + `SHA256SUMS.txt`) and `install.sh`

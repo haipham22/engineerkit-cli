@@ -1,6 +1,6 @@
 use crate::cli_output::{check_cli_privacy, record_cli_metric};
 use crate::cli_patch::validate_syntax;
-use crate::cli_diff::{claude_header, claude_stat, render_all_lines, render_hunk, DOT_BLUE, DOT_GREEN, PLUS_FG};
+use crate::cli_diff::{claude_header, claude_stat, render_all_lines, render_hunk, DOT_GREEN, PLUS_FG};
 use crate::cli_style::{badge, fmt_bytes, fmt_path, paint, B_CYAN, BOLD, CYAN, DIM, GREEN, RED, YELLOW};
 use crate::fs_paths::has_binary_ext;
 use crate::privacy;
@@ -38,17 +38,16 @@ pub fn run_cli_write(args: &[String]) -> i32 {
     if let Err(e) = fs::write(fpath, &content) { eprintln!("error: write {fpath}: {e}"); return 1; }
     let n_lines = content.lines().count();
     let sz = fmt_bytes(content.len());
-    let p_disp = fmt_path(fpath);
     let mut receipt = if let Some(ref prev) = existed {
-        let sum = format!("Overwrote {existed_lines} -> {n_lines} lines · {sz}");
-        let mut r = claude_header(DOT_GREEN, "Write", "WRITE", &p_disp, &sum);
-        let h = render_hunk(prev, &content, 6);
+        let sum = format!("Overwrote {existed_lines} -> {n_lines} lines ({sz})");
+        let mut r = claude_header(DOT_GREEN, "Write", fpath, &sum);
+        let h = render_hunk(prev, &content, 24);
         if !h.is_empty() { r.push('\n'); r.push_str(&h); }
         r
     } else {
         let sum = format!("Wrote {} line{} ({} · {sz})", paint(BOLD, &n_lines.to_string()), if n_lines == 1 { "" } else { "s" }, paint(PLUS_FG, &format!("+{n_lines}")));
-        let mut r = claude_header(DOT_GREEN, "Write", "WRITE", &p_disp, &sum);
-        let prev_blk = render_all_lines(&content, '+', 8);
+        let mut r = claude_header(DOT_GREEN, "Write", fpath, &sum);
+        let prev_blk = render_all_lines(&content, '+', 12);
         if !prev_blk.is_empty() { r.push('\n'); r.push_str(&prev_blk); }
         r
     };
@@ -104,8 +103,8 @@ pub fn run_cli_edit(args: &[String]) -> i32 {
     }
     if let Err(e) = validate_syntax(fpath, &content) { eprintln!("error: {e}"); return 1; }
     if let Err(e) = fs::write(fpath, &content) { eprintln!("error: write {fpath}: {e}"); return 1; }
-    let mut receipt = claude_header(DOT_BLUE, "Update", "EDIT", &fmt_path(fpath), &claude_stat(added, removed));
-    let hunk = render_hunk(&orig_content, &content, 6);
+    let mut receipt = claude_header(DOT_GREEN, "Update", fpath, &claude_stat(added, removed));
+    let hunk = render_hunk(&orig_content, &content, 24);
     if !hunk.is_empty() { receipt.push('\n'); receipt.push_str(&hunk); }
     if fpath.to_lowercase().ends_with(".json") {
         receipt.push_str(&format!("\n{}", paint(YELLOW, "  ↳ tip: prefer `ek patch-json <file> --set k=v` for JSON edits")));

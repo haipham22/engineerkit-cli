@@ -56,7 +56,7 @@ def main():
         src_rs = os.path.join(tmp, "pkg", "calc.rs")
         body = "pub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n\npub fn mul(a: i32, b: i32) -> i32 {\n    a * b\n}\n"
         rc, out, err = ek(["write", src_rs], stdin_text=body)
-        assert rc == 0 and "\x1b[" in out and "WRITE" in plain(out) and "calc.rs" in plain(out), (rc, out, err)
+        assert rc == 0 and "\x1b[" in out and "Write(" in plain(out) and "calc.rs" in plain(out), (rc, out, err)
 
         rc, out_plain, _ = ek(["ls", os.path.join(tmp, "pkg")], extra_env={"NO_COLOR": "1"})
         assert rc == 0 and "\x1b[" not in out_plain and "[FILE] calc.rs" in out_plain, out_plain
@@ -77,21 +77,21 @@ def main():
         assert rc == 0 and "GREP" in plain(out) and "calc.rs:5:" in plain(out), out
 
         rc, out, _ = ek(["edit", src_rs, "--old", "a + b", "--new", "a + b + 0"])
-        assert rc == 0 and "EDIT" in plain(out) and " - " in plain(out) and " + " in plain(out) and "a + b + 0" in plain(out), out
+        assert rc == 0 and "Update(" in plain(out) and " - " in plain(out) and " + " in plain(out) and "a + b + 0" in plain(out), out
 
         rc, out, _ = ek(["patch", src_rs, "--start", "pub fn mul(", "--end", "}"], stdin_text="pub fn mul(a: i32, b: i32) -> i32 {\n    (a * b) * 1\n}")
-        assert rc == 0 and "PATCH" in plain(out), out
+        assert rc == 0 and "Update(" in plain(out), out
 
         jfile = os.path.join(tmp, "cfg.json")
         ek(["write", jfile], stdin_text='{"a":{"old":1},"keep":true}')
         rc, out, _ = ek(["patch-json", jfile, "--set", "a.new=[1,2]", "--del", "a.old"])
-        assert rc == 0 and "JSON" in plain(out) and "~ a.new" in plain(out), out
+        assert rc == 0 and "Update(" in plain(out) and "~ a.new" in plain(out), out
 
         rc, out, _ = ek(["replace", "mul", "multiply", os.path.join(tmp, "pkg"), "-g", "*.rs"])
         assert rc == 0 and "REPLACE" in plain(out), out
 
         rc, out, _ = ek(["rm", jfile])
-        assert rc == 0 and "DELETE" in plain(out) and not os.path.exists(jfile), out
+        assert rc == 0 and "Delete(" in plain(out) and not os.path.exists(jfile), out
         rc, out, _ = ek(["rm", "-f", jfile])
         assert rc == 0 and "already absent" in plain(out), out
         rc, _, err = ek(["rm", "-rf", "."])
