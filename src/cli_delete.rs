@@ -1,6 +1,6 @@
 use crate::cli_diff::{claude_header, render_all_lines, DOT_RED, MINUS_FG};
 use crate::cli_output::{check_cli_privacy, record_cli_metric};
-use crate::cli_style::{consume_display_flag, fmt_bytes, paint, BOLD, DIM, YELLOW};
+use crate::cli_style::{consume_display_flag, fmt_bytes, paint, sep_dot, BOLD, DIM, YELLOW};
 use std::env;
 use std::fs;
 use std::path::Path;
@@ -92,7 +92,8 @@ pub fn run_cli_rm(args: &[String]) -> i32 {
             }
             let (fcount, bytes) = count_dir_files(p);
             if let Err(e) = fs::remove_dir_all(p) { eprintln!("error: rm -r {fpath}: {e}"); return 1; }
-            let sum = format!("Removed directory ({} · {})", paint(YELLOW, &format!("dir · {fcount} files")), fmt_bytes(bytes));
+            let sep = sep_dot();
+            let sum = format!("Removed directory ({}{sep}{})", paint(YELLOW, &format!("dir{sep}{fcount} files")), fmt_bytes(bytes));
             let msg = claude_header(DOT_RED, "Delete", &format!("{}/", fpath.trim_end_matches('/')), &sum);
             record_cli_metric("delete_file", bytes, msg.len(), t0.elapsed().as_secs_f64() * 1000.0, false, None);
             println!("{msg}");
@@ -100,7 +101,7 @@ pub fn run_cli_rm(args: &[String]) -> i32 {
             let orig_txt = fs::read_to_string(p).ok();
             let meta = orig_txt.as_ref().map(|s| (s.lines().count(), s.len())).unwrap_or((0, st.len() as usize));
             if let Err(e) = fs::remove_file(p) { eprintln!("error: rm {fpath}: {e}"); return 1; }
-            let sum = format!("Removed {} line{} ({} · {})", paint(BOLD, &meta.0.to_string()), if meta.0 == 1 { "" } else { "s" }, paint(MINUS_FG, &format!("-{}", meta.0)), fmt_bytes(meta.1));
+            let sum = format!("Removed {} line{} ({}{}{})", paint(BOLD, &meta.0.to_string()), if meta.0 == 1 { "" } else { "s" }, paint(MINUS_FG, &format!("-{}", meta.0)), sep_dot(), fmt_bytes(meta.1));
             let mut msg = claude_header(DOT_RED, "Delete", fpath, &sum);
             if let Some(ref txt) = orig_txt {
                 let prev = render_all_lines(txt, '-', 8);

@@ -1,6 +1,6 @@
 use crate::cli_diff::{claude_header, claude_stat, render_hunk, DOT_GREEN};
 use crate::cli_output::{check_cli_privacy, record_cli_metric};
-use crate::cli_style::{consume_display_flag, paint, DIM, GREEN, RED};
+use crate::cli_style::{consume_display_flag, paint, sep_dot, DIM, GREEN, RED};
 use serde_json::{Map, Value};
 use std::fs;
 use std::io::{self, Read};
@@ -182,7 +182,7 @@ pub fn run_cli_patch_json(args: &[String]) -> i32 {
     let mut rendered = serde_json::to_string_pretty(&doc).unwrap_or_default();
     rendered.push('\n');
     if let Err(e) = fs::write(fpath, &rendered) { eprintln!("error: write {fpath}: {e}"); return 1; }
-    let sum = format!("updated {} · deleted {}", paint(GREEN, &updated_n.to_string()), paint(RED, &removed_n.to_string()));
+    let sum = format!("updated {}{}deleted {}", paint(GREEN, &updated_n.to_string()), sep_dot(), paint(RED, &removed_n.to_string()));
     let mut receipt = claude_header(DOT_GREEN, "Update", fpath, &sum);
     for p in preview.iter().take(5) { receipt.push('\n'); receipt.push_str(p); }
     let hunk = render_hunk(&orig, &rendered, 16);

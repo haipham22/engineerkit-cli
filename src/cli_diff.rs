@@ -37,8 +37,8 @@ fn clip_chars(s: &str, max_c: usize) -> (String, usize) {
     if cnt <= max_c {
         (clean, cnt)
     } else {
-        let head: String = clean.chars().take(max_c.saturating_sub(1)).collect();
-        (format!("{head}…"), max_c)
+        let head: String = clean.chars().take(max_c.saturating_sub(3)).collect();
+        (format!("{head}..."), max_c)
     }
 }
 
@@ -47,7 +47,7 @@ pub fn claude_header(dot_color: &str, verb: &str, raw_path: &str, summary: &str)
     if use_color() {
         format!("{dot_color}●{RESET} {BOLD}{verb}{RESET}(\x1b[4m{rel}\x1b[24m)\n  {DIM}⎿{RESET}  {summary}")
     } else {
-        format!("● {verb}({rel})\n  ⎿  {summary}")
+        format!("{verb}({rel}): {summary}")
     }
 }
 
@@ -141,7 +141,7 @@ pub fn render_hunk(before: &str, after: &str, max_changed: usize) -> String {
                     rows.push(fmt_diff_row(ln, ' ', txt, None));
                     in_gap = false;
                 } else if !in_gap && shown > 0 && shown < max_changed {
-                    rows.push(paint(DIM, "     ⋮"));
+                    rows.push(if use_color() { paint(DIM, "     ⋮") } else { "     ...".to_string() });
                     in_gap = true;
                 }
                 idx += 1;
@@ -155,13 +155,13 @@ pub fn render_hunk(before: &str, after: &str, max_changed: usize) -> String {
                 shown += 1; idx += 1; in_gap = false;
             }
         }
-        if shown > max_changed { rows.push(paint(DIM, &format!("       … ({} more changed lines)", shown - max_changed))); }
+        if shown > max_changed { rows.push(paint(DIM, &format!("       ... ({} more changed lines)", shown - max_changed))); }
     } else {
         let half = (max_changed / 2).max(1);
         for (i, &l) in rem.iter().take(half).enumerate() { rows.push(fmt_diff_row(pre + i + 1, '-', l, None)); }
-        if rem.len() > half { rows.push(paint(DIM, &format!("       … ({} more removed)", rem.len() - half))); }
+        if rem.len() > half { rows.push(paint(DIM, &format!("       ... ({} more removed)", rem.len() - half))); }
         for (i, &l) in add.iter().take(half).enumerate() { rows.push(fmt_diff_row(pre + i + 1, '+', l, None)); }
-        if add.len() > half { rows.push(paint(DIM, &format!("       … ({} more added)", add.len() - half))); }
+        if add.len() > half { rows.push(paint(DIM, &format!("       ... ({} more added)", add.len() - half))); }
     }
     let end_old = old_l.len().saturating_sub(suf);
     let end_new = new_l.len().saturating_sub(suf);
@@ -176,6 +176,6 @@ pub fn render_all_lines(content: &str, sign: char, max_lines: usize) -> String {
     let lines: Vec<&str> = content.lines().collect();
     if lines.is_empty() { return String::new(); }
     let mut rows: Vec<String> = lines.iter().take(max_lines).enumerate().map(|(i, l)| fmt_diff_row(i + 1, sign, l, None)).collect();
-    if lines.len() > max_lines { rows.push(paint(DIM, &format!("       … ({sign}{} more lines)", lines.len() - max_lines))); }
+    if lines.len() > max_lines { rows.push(paint(DIM, &format!("       ... ({sign}{} more lines)", lines.len() - max_lines))); }
     rows.join("\n")
 }

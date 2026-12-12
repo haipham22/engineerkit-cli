@@ -1,7 +1,7 @@
 use crate::cli_output::{check_cli_privacy, record_cli_metric};
 use crate::cli_patch::validate_syntax;
 use crate::cli_diff::{claude_header, claude_stat, render_all_lines, render_hunk, DOT_GREEN, PLUS_FG};
-use crate::cli_style::{badge, consume_display_flag, fmt_bytes, fmt_path, paint, use_diff, B_CYAN, BOLD, CYAN, DIM, GREEN, RED, YELLOW};
+use crate::cli_style::{badge, consume_display_flag, fmt_bytes, fmt_path, paint, sep_dot, tip_line, use_color, use_diff, B_CYAN, BOLD, CYAN, DIM, GREEN, RED};
 use crate::fs_paths::has_binary_ext;
 use crate::privacy;
 use crate::scout_match::DEFAULT_PATTERNS;
@@ -46,14 +46,14 @@ pub fn run_cli_write(args: &[String]) -> i32 {
         if !h.is_empty() { r.push('\n'); r.push_str(&h); }
         r
     } else {
-        let sum = format!("Wrote {} line{} ({} · {sz})", paint(BOLD, &n_lines.to_string()), if n_lines == 1 { "" } else { "s" }, paint(PLUS_FG, &format!("+{n_lines}")));
+        let sum = format!("Wrote {} line{} ({}{}{sz})", paint(BOLD, &n_lines.to_string()), if n_lines == 1 { "" } else { "s" }, paint(PLUS_FG, &format!("+{n_lines}")), sep_dot());
         let mut r = claude_header(DOT_GREEN, "Write", fpath, &sum);
         let prev_blk = render_all_lines(&content, '+', 12);
         if !prev_blk.is_empty() { r.push('\n'); r.push_str(&prev_blk); }
         r
     };
     if existed_lines >= 15 {
-        receipt.push_str(&format!("\n{}", paint(YELLOW, &format!("  ↳ tip: overwrote {existed_lines}L file — prefer `ek patch` for targeted edits"))));
+        receipt.push_str(&format!("\n{}", tip_line(&format!("overwrote {existed_lines}L file - prefer `ek patch` for targeted edits"))));
     }
     record_cli_metric("write_file", content.len(), receipt.len(), t0.elapsed().as_secs_f64() * 1000.0, false, Some(n_lines));
     println!("{receipt}");
@@ -114,9 +114,9 @@ pub fn run_cli_edit(args: &[String]) -> i32 {
         if !hunk.is_empty() { receipt.push('\n'); receipt.push_str(&hunk); }
     }
     if fpath.to_lowercase().ends_with(".json") {
-        receipt.push_str(&format!("\n{}", paint(YELLOW, "  ↳ tip: prefer `ek patch-json <file> --set k=v` for JSON edits")));
+        receipt.push_str(&format!("\n{}", tip_line("prefer `ek patch-json <file> --set k=v` for JSON edits")));
     } else if max_old_l >= 8 {
-        receipt.push_str(&format!("\n{}", paint(YELLOW, &format!("  ↳ tip: old_text was {max_old_l}L — prefer `ek patch` for >=8L blocks"))));
+        receipt.push_str(&format!("\n{}", tip_line(&format!("old_text was {max_old_l}L - prefer `ek patch` for >=8L blocks"))));
     }
     record_cli_metric("edit_file", orig_len, receipt.len(), t0.elapsed().as_secs_f64() * 1000.0, false, Some(max_old_l));
     println!("{receipt}");
@@ -175,8 +175,9 @@ pub fn run_cli_replace(args: &[String]) -> i32 {
     }
     let lbl = if dry_run { "DRY-RUN" } else { "REPLACE" };
     let mut receipt = format!("{} {} replacement(s) across {} file(s)  ({} -> {})", badge(B_CYAN, "⇄", lbl), paint(GREEN, &total_hits.to_string()), per_file.len(), paint(RED, &format!("{p_str:?}")), paint(GREEN, &format!("{r_str:?}")));
-    for (f, h) in per_file.iter().take(5) { receipt.push_str(&format!("\n  {} {} {}", paint(CYAN, "•"), fmt_path(f), paint(DIM, &format!("({h})")))); }
-    if per_file.len() > 5 { receipt.push_str(&format!("\n  {}", paint(DIM, &format!("… (+{} more files)", per_file.len() - 5)))); }
+    let bullet = if use_color() { paint(CYAN, "•") } else { "-".to_string() };
+    for (f, h) in per_file.iter().take(5) { receipt.push_str(&format!("\n  {bullet} {} {}", fmt_path(f), paint(DIM, &format!("({h})")))); }
+    if per_file.len() > 5 { receipt.push_str(&format!("\n  {}", paint(DIM, &format!("... (+{} more files)", per_file.len() - 5)))); }
     record_cli_metric("replace_in_files", 0, receipt.len(), t0.elapsed().as_secs_f64() * 1000.0, false, None);
     println!("{receipt}");
     0

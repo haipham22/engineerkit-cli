@@ -166,14 +166,15 @@ pub fn evaluate_privacy_block(ev: &NormalizedEvent, cfg: &Value) -> Option<(Stri
         if has_approval_prefix(&path) {
             let stripped = path.strip_prefix(APPROVED_PREFIX).unwrap_or(&path);
             if stripped.contains("..") || Path::new(stripped).is_absolute() {
-                eprintln!("\x1b[33mWARN:\x1b[0m Approved path is outside project: {stripped}");
+                eprintln!("{} Approved path is outside project: {stripped}", crate::cli_style::paint(crate::cli_style::YELLOW, "WARN:"));
             }
             let base = stripped.replace('\\', "/");
-            eprintln!("\x1b[32m✓\x1b[0m Privacy: User-approved access to {}", base.rsplit('/').next().unwrap_or(stripped));
+            let ok = if crate::cli_style::use_color() { crate::cli_style::paint(crate::cli_style::GREEN, "✓") } else { "OK".to_string() };
+            eprintln!("{ok} Privacy: User-approved access to {}", base.rsplit('/').next().unwrap_or(stripped));
             return None;
         }
         if is_plain_bash {
-            eprintln!("\x1b[33mWARN:\x1b[0m Bash command accesses sensitive file: {path}");
+            eprintln!("{} Bash command accesses sensitive file: {path}", crate::cli_style::paint(crate::cli_style::YELLOW, "WARN:"));
             return None;
         }
         return Some((path, ev.runtime == Runtime::Antigravity));

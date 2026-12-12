@@ -2,7 +2,7 @@ use crate::cli_output::{
     check_cli_privacy, condense_output, extract_outline, record_cli_metric, select_json_path,
     DEFAULT_MAX_OUT, RAW_MAX_OUT, TARGETED_MAX_OUT,
 };
-use crate::cli_style::{badge, consume_display_flag, fmt_path, paint, use_color, B_BLUE, B_YELLOW, DIM, GREEN};
+use crate::cli_style::{badge, consume_display_flag, fmt_path, gutter, paint, use_color, B_BLUE, B_YELLOW, DIM, GREEN};
 use crate::fs_paths::is_archive_path;
 use regex::Regex;
 use std::fs;
@@ -97,9 +97,9 @@ fn filter_in_file_grep(raw: &str, fpath: &str, pat: &str, ctx: usize) -> Result<
     let (mut out, mut prev) = (Vec::new(), None::<usize>);
     for (idx, &k) in keep.iter().enumerate() {
         if k {
-            if prev.is_some_and(|p| idx > p + 1) { out.push(paint(DIM, "   ──")); }
+            if prev.is_some_and(|p| idx > p + 1) { out.push(if use_color() { paint(DIM, "   ──") } else { "---".to_string() }); }
             let body = if use_color() { rx.replace_all(lines[idx], |caps: &regex::Captures| paint(B_YELLOW, &caps[0])).into_owned() } else { lines[idx].to_string() };
-            out.push(format!("{} {body}", paint(DIM, &format!("{:>5}│", idx + 1))));
+            out.push(format!("{} {body}", gutter(idx + 1, 5)));
             prev = Some(idx);
         }
     }
@@ -156,7 +156,7 @@ pub fn run_cli_read(args: &[String]) -> i32 {
             if lo > all.len() || lo > hi {
                 format!("{hdr} {p_disp}  (lines {lo}..{hi} out of range, total {} lines)", all.len())
             } else {
-                let body: Vec<String> = (lo..=hi).map(|n| format!("{} {}", paint(DIM, &format!("{n:>4}│")), all[n - 1])).collect();
+                let body: Vec<String> = (lo..=hi).map(|n| format!("{} {}", gutter(n, 4), all[n - 1])).collect();
                 format!("{hdr} {p_disp}  (lines {lo}..{hi} of {})\n{}", all.len(), body.join("\n"))
             }
         } else if multi {

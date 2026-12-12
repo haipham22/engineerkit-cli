@@ -56,10 +56,10 @@ def main():
         src_rs = os.path.join(tmp, "pkg", "calc.rs")
         body = "pub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n\npub fn mul(a: i32, b: i32) -> i32 {\n    a * b\n}\n"
         rc, out, err = ek(["write", src_rs], stdin_text=body)
-        assert rc == 0 and "\x1b[" not in out and "Write(" in out and "calc.rs" in out and "pub fn add" not in out, (rc, out, err)
+        assert rc == 0 and "\x1b[" not in out and out.isascii() and "Write(" in out and "calc.rs" in out and "pub fn add" not in out, (rc, out, err)
 
         rc, out_plain, _ = ek(["ls", os.path.join(tmp, "pkg")])
-        assert rc == 0 and "\x1b[" not in out_plain and "[FILE] calc.rs" in out_plain, out_plain
+        assert rc == 0 and "\x1b[" not in out_plain and out_plain.isascii() and "[FILE] calc.rs" in out_plain, out_plain
         rc, out_col, _ = ek(["--color", "ls", os.path.join(tmp, "pkg")])
         assert rc == 0 and "\x1b[" in out_col and "[FILE] calc.rs" in plain(out_col), out_col
         rc, out_nocol, _ = ek(["ls", os.path.join(tmp, "pkg"), "--no-color"], extra_env={"EK_COLOR": "1"})
@@ -78,12 +78,12 @@ def main():
 
         # 3. grep, edit, patch, patch-json, replace, rm (-f, protected path guard)
         rc, out, _ = ek(["grep", "pub fn mul", os.path.join(tmp, "pkg"), "-g", "*.rs"])
-        assert rc == 0 and "GREP" in plain(out) and "calc.rs:5:" in plain(out), out
+        assert rc == 0 and out.isascii() and "GREP" in out and "calc.rs:5:" in out, out
 
         rc_bad, _, err_bad = ek(["edit", src_rs, "--old", "a + b"])
         assert rc_bad == 2 and "matching --old and --new" in err_bad, (rc_bad, err_bad)
         rc, out, _ = ek(["edit", src_rs, "--old", "a + b", "--new", "a + b + 0", "--old", "a * b", "--new", "a * b * 1"])
-        assert rc == 0 and "\x1b[" not in out and "Update(" in out and "a + b + 0" not in out, out
+        assert rc == 0 and "\x1b[" not in out and out.isascii() and "Update(" in out and "a + b + 0" not in out, out
         rc, out_diff, _ = ek(["edit", src_rs, "--old", "a + b + 0", "--new", "a + b + 1", "--diff"])
         assert rc == 0 and "\x1b[" not in out_diff and "a + b + 1" in out_diff, out_diff
         rc, out_rgb, _ = ek(["edit", src_rs, "--old", "a + b + 1", "--new", "a + b + 0", "--diff", "--color"])

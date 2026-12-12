@@ -76,8 +76,28 @@ pub fn badge(color_code: &str, icon: &str, label: &str) -> String {
     if use_color() {
         format!("{color_code}{icon} {label:<7}{RESET}")
     } else {
-        format!("{icon} {label}")
+        label.to_string()
     }
+}
+
+pub fn gutter(lineno: usize, width: usize) -> String {
+    if use_color() {
+        paint(DIM, &format!("{lineno:>width$}│"))
+    } else {
+        format!("{lineno:>width$}:")
+    }
+}
+
+pub fn tip_line(msg: &str) -> String {
+    if use_color() {
+        paint(YELLOW, &format!("  ↳ tip: {msg}"))
+    } else {
+        format!("tip: {msg}")
+    }
+}
+
+pub fn sep_dot() -> &'static str {
+    if use_color() { " · " } else { ", " }
 }
 
 pub fn fmt_path(raw: &str) -> String {

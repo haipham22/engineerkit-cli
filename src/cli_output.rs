@@ -42,22 +42,22 @@ pub fn write_tee(raw: &str) -> Option<PathBuf> {
 }
 
 pub fn extract_outline(raw: &str, label: &str) -> String {
-    use crate::cli_style::{badge, fmt_path, paint, B_BLUE, DIM};
+    use crate::cli_style::{badge, fmt_path, gutter, sep_dot, B_BLUE};
     let rx = outline_rx();
     let lines: Vec<&str> = raw.lines().collect();
     let mut hits = Vec::new();
     for (idx, line) in lines.iter().enumerate() {
         if rx.is_match(line) {
             let trimmed: String = line.trim_end().chars().take(120).collect();
-            hits.push(format!("{} {trimmed}", paint(DIM, &format!("{:>5}│", idx + 1))));
+            hits.push(format!("{} {trimmed}", gutter(idx + 1, 5)));
         }
     }
-    let (hdr, p_disp) = (badge(B_BLUE, "📖", "READ"), fmt_path(label));
+    let (hdr, p_disp, sep) = (badge(B_BLUE, "📖", "READ"), fmt_path(label), sep_dot());
     if hits.is_empty() {
-        let preview: Vec<String> = lines.iter().take(30).enumerate().map(|(i, l)| format!("{} {l}", paint(DIM, &format!("{:>5}│", i + 1)))).collect();
-        return format!("{hdr} {p_disp}  (outline · {} lines, top {})\n{}", lines.len(), preview.len(), preview.join("\n"));
+        let preview: Vec<String> = lines.iter().take(30).enumerate().map(|(i, l)| format!("{} {l}", gutter(i + 1, 5))).collect();
+        return format!("{hdr} {p_disp}  (outline{sep}{} lines, top {})\n{}", lines.len(), preview.len(), preview.join("\n"));
     }
-    format!("{hdr} {p_disp}  (outline · {} symbols in {} lines)\n{}", hits.len(), lines.len(), hits.join("\n"))
+    format!("{hdr} {p_disp}  (outline{sep}{} symbols in {} lines)\n{}", hits.len(), lines.len(), hits.join("\n"))
 }
 
 pub fn condense_output(raw: &str, max_chars: usize, full_file_lines: Option<&[&str]>) -> String {
@@ -66,7 +66,7 @@ pub fn condense_output(raw: &str, max_chars: usize, full_file_lines: Option<&[&s
     }
     let lines: Vec<&str> = raw.lines().collect();
     if lines.len() <= 8 {
-        let tee = write_tee(raw).map(|p| format!(" — tee: {}", p.display())).unwrap_or_default();
+        let tee = write_tee(raw).map(|p| format!(" | tee: {}", p.display())).unwrap_or_default();
         let head: String = raw.chars().take(max_chars).collect();
         return format!("{head}\n... [{} chars omitted{tee}]", raw.len().saturating_sub(head.len()));
     }
@@ -100,7 +100,7 @@ pub fn condense_output(raw: &str, max_chars: usize, full_file_lines: Option<&[&s
     let sym_block = if syms.is_empty() {
         String::new()
     } else {
-        format!(" — omitted symbols:\n{}\n  -> ", syms.join("\n"))
+        format!(" | omitted symbols:\n{}\n  -> ", syms.join("\n"))
     };
     let dropped = raw.len().saturating_sub(used + t_used);
     format!(
