@@ -31,7 +31,7 @@ jobs:
             bin: ek
             archive: tar.gz
             musl: true
-          - runner: macos-14
+          - runner: macos-latest
             target: aarch64-apple-darwin
             asset: ek-darwin-arm64
             bin: ek

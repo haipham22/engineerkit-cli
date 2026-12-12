@@ -63,12 +63,20 @@ fn parse_file_slice(arg: &str) -> (String, Option<usize>, Option<usize>) {
 fn read_archive_text(path: &str, entry: Option<&str>) -> Result<String, String> {
     let low = path.to_lowercase();
     let is_zip = low.ends_with(".zip") || low.ends_with(".whl") || low.ends_with(".jar");
-    let out = match (is_zip, entry) {
+    let primary = match (is_zip, entry) {
         (true, None) => Command::new("unzip").args(["-Z1", path]).output(),
         (true, Some(m)) => Command::new("unzip").args(["-p", path, m]).output(),
         (false, None) => Command::new("tar").args(["-tf", path]).output(),
         (false, Some(m)) => Command::new("tar").args(["-xOf", path, m]).output(),
-    }.map_err(|e| format!("archive tool failed: {e}"))?;
+    };
+    let out = match primary {
+        Ok(o) => o,
+        Err(_) if is_zip => match entry {
+            None => Command::new("tar").args(["-tf", path]).output(),
+            Some(m) => Command::new("tar").args(["-xOf", path, m]).output(),
+        }.map_err(|e| format!("archive tool failed: {e}"))?,
+        Err(e) => return Err(format!("archive tool failed: {e}")),
+    };
     if !out.status.success() { return Err(String::from_utf8_lossy(&out.stderr).trim().to_string()); }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
