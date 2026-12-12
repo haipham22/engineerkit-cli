@@ -1,3 +1,9 @@
+## [0.1.4] (2026-12-12)
+
+### 🚀 Features
+
+* **cli (`--color` / `--no-color`, `--diff` / `--no-diff`, `EK_DIFF`):** turn ANSI/RGB color codes and inline diff hunks **off by default** across `ek write`, `ek edit`, `ek patch`, `ek patch-json`, `ek rm`, `ek ls`, `ek read`, `ek grep`, and `ek replace`, cutting mutation receipt size by 91–96% (~15–30 tokens default vs ~325–650 tokens with RGB diffs) while keeping full opt-in toggle flags before or after any subcommand (`--diff`, `--no-diff`, `--color`, `--no-color`, `EK_DIFF=1`, `EK_COLOR=1`)
+
 ## [0.1.3] (2026-12-12)
 
 ### 🚀 Features
