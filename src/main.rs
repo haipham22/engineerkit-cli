@@ -99,10 +99,15 @@ fn run_doctor() -> i32 {
 
 fn run() -> i32 {
     let t0 = Instant::now();
-    let args: Vec<String> = env::args().skip(1).collect();
+    let raw_args: Vec<String> = env::args().skip(1).collect();
+    let mut idx = 0usize;
+    while idx < raw_args.len() && cli_style::consume_display_flag(&raw_args[idx]) {
+        idx += 1;
+    }
+    let args = &raw_args[idx..];
     match args.first().map(String::as_str) {
         None | Some("--help" | "-h" | "help") => {
-            println!("Usage: ek <ls|grep|read|patch|patch-json|replace|edit|write|rm | hooks <event> | check-update | doctor | --version>");
+            println!("Usage: ek [--color|--no-color] [--diff|--no-diff] <ls|grep|read|patch|patch-json|replace|edit|write|rm | hooks <event> | check-update | doctor | --version>");
             0
         }
         Some("--version" | "-V" | "version") => { println!("ek {VERSION}"); 0 }

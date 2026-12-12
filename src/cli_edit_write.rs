@@ -1,7 +1,7 @@
 use crate::cli_output::{check_cli_privacy, record_cli_metric};
 use crate::cli_patch::validate_syntax;
 use crate::cli_diff::{claude_header, claude_stat, render_all_lines, render_hunk, DOT_GREEN, PLUS_FG};
-use crate::cli_style::{badge, fmt_bytes, fmt_path, paint, B_CYAN, BOLD, CYAN, DIM, GREEN, RED, YELLOW};
+use crate::cli_style::{badge, consume_display_flag, fmt_bytes, fmt_path, paint, use_diff, B_CYAN, BOLD, CYAN, DIM, GREEN, RED, YELLOW};
 use crate::fs_paths::has_binary_ext;
 use crate::privacy;
 use crate::scout_match::DEFAULT_PATTERNS;
@@ -22,7 +22,8 @@ pub fn run_cli_write(args: &[String]) -> i32 {
         match args[i].as_str() {
             "--text" | "--content" if i + 1 < args.len() => { text_opt = Some(args[i + 1].clone()); i += 2; }
             "--stdin" | "-" => { i += 1; }
-            "-h" | "--help" => { println!("Usage: ek write <file> [--text '...' | <<'EOF']"); return 0; }
+            tok if consume_display_flag(tok) => { i += 1; }
+            "-h" | "--help" => { println!("Usage: ek write <file> [--text '...' | <<'EOF'] [--diff|--no-diff] [--color|--no-color]"); return 0; }
             tok if !tok.starts_with('-') && file.is_none() => { file = Some(tok.to_string()); i += 1; }
             _ => { i += 1; }
         }
@@ -67,7 +68,8 @@ pub fn run_cli_edit(args: &[String]) -> i32 {
             "--old" | "--old-text" if i + 1 < args.len() => { olds.push(args[i + 1].clone()); i += 2; }
             "--new" | "--new-text" if i + 1 < args.len() => { news.push(args[i + 1].clone()); i += 2; }
             "--json-stdin" | "--spec-stdin" => { json_stdin = true; i += 1; }
-            "-h" | "--help" => { println!("Usage: ek edit <file> --old '<old>' --new '<new>' [--old '<old2>' --new '<new2>'...] | --json-stdin <<'EOF'"); return 0; }
+            tok if consume_display_flag(tok) => { i += 1; }
+            "-h" | "--help" => { println!("Usage: ek edit <file> --old '<old>' --new '<new>' [--diff|--no-diff] [--color|--no-color] | --json-stdin <<'EOF'"); return 0; }
             tok if !tok.starts_with('-') && file.is_none() => { file = Some(tok.to_string()); i += 1; }
             _ => { i += 1; }
         }
@@ -94,7 +96,7 @@ pub fn run_cli_edit(args: &[String]) -> i32 {
         }
         olds.into_iter().zip(news).collect()
     };
-    let orig_content = content.clone();
+    let orig_content = if use_diff() { Some(content.clone()) } else { None };
     let (mut added, mut removed, mut max_old_l) = (0usize, 0usize, 0usize);
     for (o, n) in &edits {
         if !content.contains(o.as_str()) { eprintln!("error: old_text not found in {fpath}"); return 1; }
@@ -107,8 +109,10 @@ pub fn run_cli_edit(args: &[String]) -> i32 {
     if let Err(e) = validate_syntax(fpath, &content) { eprintln!("error: {e}"); return 1; }
     if let Err(e) = fs::write(fpath, &content) { eprintln!("error: write {fpath}: {e}"); return 1; }
     let mut receipt = claude_header(DOT_GREEN, "Update", fpath, &claude_stat(added, removed));
-    let hunk = render_hunk(&orig_content, &content, 24);
-    if !hunk.is_empty() { receipt.push('\n'); receipt.push_str(&hunk); }
+    if let Some(ref before) = orig_content {
+        let hunk = render_hunk(before, &content, 24);
+        if !hunk.is_empty() { receipt.push('\n'); receipt.push_str(&hunk); }
+    }
     if fpath.to_lowercase().ends_with(".json") {
         receipt.push_str(&format!("\n{}", paint(YELLOW, "  ↳ tip: prefer `ek patch-json <file> --set k=v` for JSON edits")));
     } else if max_old_l >= 8 {
@@ -145,6 +149,7 @@ pub fn run_cli_replace(args: &[String]) -> i32 {
             "-g" | "--glob" if i + 1 < args.len() => { glob_pat = Some(args[i + 1].clone()); i += 2; }
             "-E" | "--regex" => { use_rx = true; i += 1; }
             "--dry-run" => { dry_run = true; i += 1; }
+            tok if consume_display_flag(tok) => { i += 1; }
             "-h" | "--help" => { println!("Usage: ek replace <pattern> <replacement> [dir_or_files...] [-g <glob>] [-E] [--dry-run]"); return 0; }
             tok if !tok.starts_with('-') => {
                 if pat.is_none() { pat = Some(tok.to_string()); } else if rep.is_none() { rep = Some(tok.to_string()); } else { paths.push(tok.to_string()); }

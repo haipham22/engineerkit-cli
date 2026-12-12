@@ -1,5 +1,5 @@
 use crate::cli_output::{check_cli_privacy, condense_output, record_cli_metric, TARGETED_MAX_OUT};
-use crate::cli_style::{badge, fmt_path, paint, use_color, B_CYAN, B_YELLOW, CYAN, DIM, GREEN, YELLOW};
+use crate::cli_style::{badge, consume_display_flag, fmt_path, paint, use_color, B_CYAN, B_YELLOW, CYAN, DIM, GREEN, YELLOW};
 use crate::fs_paths::has_binary_ext;
 use crate::privacy;
 use crate::scout_match::DEFAULT_PATTERNS;
@@ -44,6 +44,7 @@ pub fn run_cli_grep(args: &[String]) -> i32 {
             "-F" | "--fixed" | "--fixed-strings" => { fixed = true; i += 1; }
             "-i" | "--ignore-case" => { icase = true; i += 1; }
             "--max" | "--max-chars" if i + 1 < args.len() => { max_c = args[i + 1].parse().unwrap_or(TARGETED_MAX_OUT); i += 2; }
+            tok if consume_display_flag(tok) => { i += 1; }
             "-h" | "--help" => { println!("Usage: ek grep <pattern> [dir_or_file] [-g <glob>] [-C <ctx>] [-l] [-F] [-i]"); return 0; }
             tok if !tok.starts_with('-') => {
                 if pat.is_none() { pat = Some(tok.to_string()); } else { scope_dir = tok.to_string(); }

@@ -1,4 +1,4 @@
-use crate::cli_style::{paint, use_color, BOLD, DIM, RESET};
+use crate::cli_style::{paint, use_color, use_diff, BOLD, DIM, RESET};
 use crate::cli_syntax::highlight_code_fg;
 use std::env;
 use std::path::Path;
@@ -117,6 +117,7 @@ fn lcs_ops<'a>(rem: &[&'a str], add: &[&'a str], base_old: usize, base_new: usiz
 }
 
 pub fn render_hunk(before: &str, after: &str, max_changed: usize) -> String {
+    if !use_diff() { return String::new(); }
     let (old_l, new_l): (Vec<&str>, Vec<&str>) = (before.lines().collect(), after.lines().collect());
     let mut pre = 0usize;
     while pre < old_l.len() && pre < new_l.len() && old_l[pre] == new_l[pre] { pre += 1; }
@@ -171,6 +172,7 @@ pub fn render_hunk(before: &str, after: &str, max_changed: usize) -> String {
 }
 
 pub fn render_all_lines(content: &str, sign: char, max_lines: usize) -> String {
+    if !use_diff() { return String::new(); }
     let lines: Vec<&str> = content.lines().collect();
     if lines.is_empty() { return String::new(); }
     let mut rows: Vec<String> = lines.iter().take(max_lines).enumerate().map(|(i, l)| fmt_diff_row(i + 1, sign, l, None)).collect();

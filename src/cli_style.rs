@@ -1,6 +1,6 @@
 use std::env;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 pub const RESET: &str = "\x1b[0m";
 pub const BOLD: &str = "\x1b[1m";
@@ -13,19 +13,59 @@ pub const B_YELLOW: &str = "\x1b[1;33m";
 pub const B_BLUE: &str = "\x1b[1;34m";
 pub const B_CYAN: &str = "\x1b[1;36m";
 
+// 0 = env/default (off), 1 = forced off via CLI flag, 2 = forced on via CLI flag.
+static COLOR_OVERRIDE: AtomicU8 = AtomicU8::new(0);
+static DIFF_OVERRIDE: AtomicU8 = AtomicU8::new(0);
+
+pub fn set_color_override(on: bool) {
+    COLOR_OVERRIDE.store(if on { 2 } else { 1 }, Ordering::Relaxed);
+}
+
+pub fn set_diff_override(on: bool) {
+    DIFF_OVERRIDE.store(if on { 2 } else { 1 }, Ordering::Relaxed);
+}
+
+pub fn consume_display_flag(arg: &str) -> bool {
+    match arg {
+        "--color" => { set_color_override(true); true }
+        "--no-color" => { set_color_override(false); true }
+        "--diff" => { set_diff_override(true); true }
+        "--no-diff" => { set_diff_override(false); true }
+        _ => false,
+    }
+}
+
+fn parse_bool_env(name: &str) -> Option<bool> {
+    let v = env::var(name).ok()?;
+    match v.trim().to_ascii_lowercase().as_str() {
+        "0" | "false" | "never" | "off" => Some(false),
+        "1" | "true" | "always" | "on" => Some(true),
+        _ => None,
+    }
+}
+
 pub fn use_color() -> bool {
-    static EN: OnceLock<bool> = OnceLock::new();
-    *EN.get_or_init(|| {
-        if let Ok(v) = env::var("EK_COLOR") {
-            let low = v.trim().to_ascii_lowercase();
-            if matches!(low.as_str(), "0" | "false" | "never" | "off") { return false; }
-            if matches!(low.as_str(), "1" | "true" | "always" | "on") { return true; }
-        }
-        if env::var("NO_COLOR").ok().is_some_and(|s| !s.is_empty()) {
-            return false;
-        }
-        env::var_os("TERM").and_then(|t| t.into_string().ok()).as_deref() != Some("dumb")
-    })
+    match COLOR_OVERRIDE.load(Ordering::Relaxed) {
+        1 => return false,
+        2 => return true,
+        _ => {}
+    }
+    if let Some(v) = parse_bool_env("EK_COLOR") {
+        return v;
+    }
+    if env::var("NO_COLOR").ok().is_some_and(|s| !s.is_empty()) {
+        return false;
+    }
+    false
+}
+
+pub fn use_diff() -> bool {
+    match DIFF_OVERRIDE.load(Ordering::Relaxed) {
+        1 => return false,
+        2 => return true,
+        _ => {}
+    }
+    parse_bool_env("EK_DIFF").unwrap_or(false)
 }
 
 pub fn paint(code: &str, text: &str) -> String {

@@ -2,7 +2,7 @@ use crate::cli_output::{
     check_cli_privacy, condense_output, extract_outline, record_cli_metric, select_json_path,
     DEFAULT_MAX_OUT, RAW_MAX_OUT, TARGETED_MAX_OUT,
 };
-use crate::cli_style::{badge, fmt_path, paint, use_color, B_BLUE, B_YELLOW, DIM, GREEN};
+use crate::cli_style::{badge, consume_display_flag, fmt_path, paint, use_color, B_BLUE, B_YELLOW, DIM, GREEN};
 use crate::fs_paths::is_archive_path;
 use regex::Regex;
 use std::fs;
@@ -18,6 +18,7 @@ pub fn run_cli_ls(args: &[String]) -> i32 {
             "-g" | "--grep" if i + 1 < args.len() => { grep_pat = Some(args[i + 1].clone()); i += 2; }
             "-s" | "--start" | "--start-line" if i + 1 < args.len() => { s_line = args[i + 1].parse().ok(); i += 2; }
             "-e" | "--end" | "--end-line" if i + 1 < args.len() => { e_line = args[i + 1].parse().ok(); i += 2; }
+            tok if consume_display_flag(tok) => { i += 1; }
             "-h" | "--help" => { println!("Usage: ek ls [dir] [-g <pattern>] [-s <start>] [-e <end>]"); return 0; }
             tok if !tok.starts_with('-') => { dir = tok.to_string(); i += 1; }
             _ => { i += 1; }
@@ -120,6 +121,7 @@ pub fn run_cli_read(args: &[String]) -> i32 {
             "--json-path" if i + 1 < args.len() => { jpath = Some(args[i + 1].clone()); i += 2; }
             "--entry" if i + 1 < args.len() => { entry = Some(args[i + 1].clone()); i += 2; }
             "--max" | "--max-chars" if i + 1 < args.len() => { max_c = args[i + 1].parse().ok(); i += 2; }
+            tok if consume_display_flag(tok) => { i += 1; }
             "-h" | "--help" => { println!("Usage: ek read <file[:start-end]...> [-o|--outline] [-s N] [-e N] [-g <pat>] [-C N] [--json-path <p>] [--entry <m>] [--raw]"); return 0; }
             tok if !tok.starts_with('-') => { files.push(tok.to_string()); i += 1; }
             _ => { i += 1; }

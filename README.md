@@ -6,7 +6,7 @@
 
 Fast, zero-daemon native Rust CLI for token-efficient file CRUD and 1-spawn lifecycle hooks in AI coding agents (**Claude Code** & **Google Antigravity**).
 
-- **Sub-millisecond file CRUD** (`0.5 ms` p50 internal `exec_ms`, `54.0 ms` end-to-end) with inline-safe tee condensing, symbol outline, `:start-end` slices, archive reading (`.zip`/`.whl`/`.jar`), atomic syntax validation, ANSI-styled receipts, and compact red/green mini-diffs.
+- **Sub-millisecond file CRUD** (`0.5 ms` p50 internal `exec_ms`, `54.0 ms` end-to-end) with inline-safe tee condensing, symbol outline, `:start-end` slices, archive reading (`.zip`/`.whl`/`.jar`), atomic syntax validation, compact plain-text receipts by default, and opt-in ANSI/RGB mini-diffs (`--diff`, `--color`).
 - **1-spawn unified lifecycle hooks** (`ek hooks session-start | pre-invocation | user-prompt | pre-tool | post-tool`) covering privacy guards, scout context guards, write-integrity checks, and file-tool routing in `3.5–11 ms`.
 - **Zero-bloat & privacy-first**: 9 pure-Rust crates (`regex` + `serde_json`), static musl Linux / native macOS / native Windows binaries, and **default-off** telemetry (`SENTRY_DSN` is opt-in only).
 
@@ -102,7 +102,8 @@ ek doctor
 
 | Variable | Default | Description |
 |---|---|---|
-| `NO_COLOR` / `EK_COLOR` | color on | Set `NO_COLOR=1` or `EK_COLOR=0` for plain uncolored output |
+| `EK_COLOR` / `NO_COLOR` | off (`0`) | Set `EK_COLOR=1` (or pass `--color`) to enable ANSI/RGB color palette; `--no-color` / `NO_COLOR=1` forces plain text |
+| `EK_DIFF` | off (`0`) | Set `EK_DIFF=1` (or pass `--diff`) to include inline diff hunks on `write`/`edit`/`patch`/`patch-json`/`rm`; `--no-diff` forces compact receipts |
 | `SENTRY_DSN` | unset (off) | Optional Sentry DSN for opt-in crash reporting |
 | `EK_NO_TELEMETRY` / `DO_NOT_TRACK` | unset | Force-disable crash reporting even when `SENTRY_DSN` is set |
 | `EK_FILE_METRICS_DIR` | `~/.cache/ek-file-metrics` | Local JSONL metrics directory |

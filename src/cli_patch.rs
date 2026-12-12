@@ -1,6 +1,6 @@
 use crate::cli_diff::{claude_header, claude_stat, render_hunk, DOT_GREEN};
 use crate::cli_output::{check_cli_privacy, record_cli_metric};
-use crate::cli_style::{paint, DIM, GREEN, RED};
+use crate::cli_style::{consume_display_flag, paint, DIM, GREEN, RED};
 use serde_json::{Map, Value};
 use std::fs;
 use std::io::{self, Read};
@@ -61,7 +61,8 @@ pub fn run_cli_patch(args: &[String]) -> i32 {
             "--text" | "--new-text" if i + 1 < args.len() => { text_opt = Some(args[i + 1].clone()); i += 2; }
             "--json" if i + 1 < args.len() => { json_spec = Some(args[i + 1].clone()); i += 2; }
             "--stdin" | "-" => { i += 1; }
-            "-h" | "--help" => { println!("Usage: ek patch <file> --start '<line>' [--end '<line>'] [--near N] [--text '...' | <<'EOF'] | --json '[...]'"); return 0; }
+            tok if consume_display_flag(tok) => { i += 1; }
+            "-h" | "--help" => { println!("Usage: ek patch <file> --start '<line>' [--end '<line>'] [--near N] [--diff|--no-diff] [--text '...' | <<'EOF'] | --json '[...]'"); return 0; }
             tok if !tok.starts_with('-') && file.is_none() => { file = Some(tok.to_string()); i += 1; }
             _ => { i += 1; }
         }
@@ -146,7 +147,8 @@ pub fn run_cli_patch_json(args: &[String]) -> i32 {
             "--del" | "--delete-key" if i + 1 < args.len() => { dels.push(args[i + 1].clone()); i += 2; }
             "--updates" if i + 1 < args.len() => { upd_json = Some(args[i + 1].clone()); i += 2; }
             "--delete" if i + 1 < args.len() => { del_json = Some(args[i + 1].clone()); i += 2; }
-            "-h" | "--help" => { println!("Usage: ek patch-json <file> [--set key=json_or_str ...] [--del key ...] [--updates '{{...}}']"); return 0; }
+            tok if consume_display_flag(tok) => { i += 1; }
+            "-h" | "--help" => { println!("Usage: ek patch-json <file> [--set key=json_or_str ...] [--del key ...] [--updates '{{...}}'] [--diff|--no-diff]"); return 0; }
             tok if !tok.starts_with('-') && file.is_none() => { file = Some(tok.to_string()); i += 1; }
             _ => { i += 1; }
         }

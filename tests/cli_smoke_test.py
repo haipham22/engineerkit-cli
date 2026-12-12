@@ -32,7 +32,7 @@ def main():
             "EK_CONFIG_GLOBAL": "/nonexistent", "PLUGIN_ROOT": tmp,
             "TERM": "xterm-256color",
         }
-        for k in ("NO_COLOR", "EK_COLOR", "SENTRY_DSN", "EK_NO_TELEMETRY", "DO_NOT_TRACK", "CLAUDE_PLUGIN_ROOT"):
+        for k in ("NO_COLOR", "EK_COLOR", "EK_DIFF", "SENTRY_DSN", "EK_NO_TELEMETRY", "DO_NOT_TRACK", "CLAUDE_PLUGIN_ROOT"):
             base_env.pop(k, None)
 
         def ek(args, stdin_text=None, extra_env=None):
@@ -52,14 +52,18 @@ def main():
         rc, doc, _ = ek(["doctor"])
         assert rc == 0 and "sentry: disabled (default off" in doc, doc
 
-        # 2. write, ls (ANSI + NO_COLOR), read (outline, slice, zip --json-path)
+        # 2. write (plain compact default, opt-in --diff / --color), ls, read (outline, slice, zip --json-path)
         src_rs = os.path.join(tmp, "pkg", "calc.rs")
         body = "pub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n\npub fn mul(a: i32, b: i32) -> i32 {\n    a * b\n}\n"
         rc, out, err = ek(["write", src_rs], stdin_text=body)
-        assert rc == 0 and "\x1b[" in out and "Write(" in plain(out) and "calc.rs" in plain(out), (rc, out, err)
+        assert rc == 0 and "\x1b[" not in out and "Write(" in out and "calc.rs" in out and "pub fn add" not in out, (rc, out, err)
 
-        rc, out_plain, _ = ek(["ls", os.path.join(tmp, "pkg")], extra_env={"NO_COLOR": "1"})
+        rc, out_plain, _ = ek(["ls", os.path.join(tmp, "pkg")])
         assert rc == 0 and "\x1b[" not in out_plain and "[FILE] calc.rs" in out_plain, out_plain
+        rc, out_col, _ = ek(["--color", "ls", os.path.join(tmp, "pkg")])
+        assert rc == 0 and "\x1b[" in out_col and "[FILE] calc.rs" in plain(out_col), out_col
+        rc, out_nocol, _ = ek(["ls", os.path.join(tmp, "pkg"), "--no-color"], extra_env={"EK_COLOR": "1"})
+        assert rc == 0 and "\x1b[" not in out_nocol, out_nocol
 
         rc, out, _ = ek(["read", src_rs, "--outline"])
         assert rc == 0 and "pub fn add" in plain(out) and "pub fn mul" in plain(out), out
@@ -79,7 +83,13 @@ def main():
         rc_bad, _, err_bad = ek(["edit", src_rs, "--old", "a + b"])
         assert rc_bad == 2 and "matching --old and --new" in err_bad, (rc_bad, err_bad)
         rc, out, _ = ek(["edit", src_rs, "--old", "a + b", "--new", "a + b + 0", "--old", "a * b", "--new", "a * b * 1"])
-        assert rc == 0 and "Update(" in plain(out) and "a + b + 0" in plain(out) and "a * b * 1" in plain(out), out
+        assert rc == 0 and "\x1b[" not in out and "Update(" in out and "a + b + 0" not in out, out
+        rc, out_diff, _ = ek(["edit", src_rs, "--old", "a + b + 0", "--new", "a + b + 1", "--diff"])
+        assert rc == 0 and "\x1b[" not in out_diff and "a + b + 1" in out_diff, out_diff
+        rc, out_rgb, _ = ek(["edit", src_rs, "--old", "a + b + 1", "--new", "a + b + 0", "--diff", "--color"])
+        assert rc == 0 and "\x1b[48;2;" in out_rgb and "a + b + 0" in plain(out_rgb), out_rgb
+        rc, out_nodiff, _ = ek(["edit", src_rs, "--old", "a + b + 0", "--new", "a + b + 2", "--no-diff"], extra_env={"EK_DIFF": "1", "EK_COLOR": "1"})
+        assert rc == 0 and "\x1b[" in out_nodiff and "a + b + 2" not in plain(out_nodiff), out_nodiff
 
         rc, out, _ = ek(["patch", src_rs, "--start", "pub fn mul(", "--end", "}"], stdin_text="pub fn mul(a: i32, b: i32) -> i32 {\n    (a * b) * 1\n}")
         assert rc == 0 and "Update(" in plain(out), out

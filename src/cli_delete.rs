@@ -1,6 +1,6 @@
 use crate::cli_diff::{claude_header, render_all_lines, DOT_RED, MINUS_FG};
 use crate::cli_output::{check_cli_privacy, record_cli_metric};
-use crate::cli_style::{fmt_bytes, paint, BOLD, DIM, YELLOW};
+use crate::cli_style::{consume_display_flag, fmt_bytes, paint, BOLD, DIM, YELLOW};
 use std::env;
 use std::fs;
 use std::path::Path;
@@ -46,10 +46,11 @@ pub fn run_cli_rm(args: &[String]) -> i32 {
     let (mut force, mut recursive, mut end_flags, mut targets) = (false, false, false, Vec::new());
     for a in args {
         if !end_flags && (a == "-h" || a == "--help") {
-            println!("Usage: ek rm [-f|--force] [-r|--recursive] <file_or_dir...>");
+            println!("Usage: ek rm [-f|--force] [-r|--recursive] [--diff|--no-diff] <file_or_dir...>");
             return 0;
         }
         if !end_flags && a == "--" { end_flags = true; continue; }
+        if !end_flags && consume_display_flag(a) { continue; }
         if !end_flags && a == "--force" { force = true; continue; }
         if !end_flags && a == "--recursive" { recursive = true; continue; }
         if !end_flags && a.starts_with('-') && a.len() > 1 && a[1..].chars().all(|c| matches!(c, 'f' | 'r' | 'R')) {
