@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Cross-platform E2E tests for `ek` CLI CRUD commands, hooks, and opt-in Sentry."""
+
+import http.server
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
+import zipfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+EXE = "ek.exe" if os.name == "nt" else "ek"
+BIN = os.environ.get("EK_TEST_BIN") or os.path.join(ROOT, "target", "release", EXE)
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def plain(s):
+    return ANSI_RE.sub("", s)
+
+
+def main():
+    assert os.path.isfile(BIN), f"missing compiled binary at {BIN}"
+    tmp = tempfile.mkdtemp(prefix="ek-cli-smoke-")
+    try:
+        base_env = {
+            **os.environ,
+            "EK_FILE_METRICS_DIR": tmp,
+            "MCP_TOOL_HUB_TEE_DIR": os.path.join(tmp, "tee"),
+            "EK_CONFIG_GLOBAL": "/nonexistent", "PLUGIN_ROOT": tmp,
+            "TERM": "xterm-256color",
+        }
+        for k in ("NO_COLOR", "EK_COLOR", "SENTRY_DSN", "EK_NO_TELEMETRY", "DO_NOT_TRACK", "CLAUDE_PLUGIN_ROOT"):
+            base_env.pop(k, None)
+
+        def ek(args, stdin_text=None, extra_env=None):
+            p = subprocess.run(
+                [BIN, *args],
+                input=stdin_text,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=15,
+                env={**base_env, **(extra_env or {})},
+                cwd=tmp,
+            )
+            return p.returncode, p.stdout.strip(), p.stderr.strip()
+
+        # 1. doctor shows Sentry disabled by default when SENTRY_DSN is unset
+        rc, doc, _ = ek(["doctor"])
+        assert rc == 0 and "sentry: disabled (default off" in doc, doc
+
+        # 2. write, ls (ANSI + NO_COLOR), read (outline, slice, zip --json-path)
+        src_rs = os.path.join(tmp, "pkg", "calc.rs")
+        body = "pub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n\npub fn mul(a: i32, b: i32) -> i32 {\n    a * b\n}\n"
+        rc, out, err = ek(["write", src_rs], stdin_text=body)
+        assert rc == 0 and "\x1b[" in out and "WRITE" in plain(out) and "calc.rs" in plain(out), (rc, out, err)
+
+        rc, out_plain, _ = ek(["ls", os.path.join(tmp, "pkg")], extra_env={"NO_COLOR": "1"})
+        assert rc == 0 and "\x1b[" not in out_plain and "[FILE] calc.rs" in out_plain, out_plain
+
+        rc, out, _ = ek(["read", src_rs, "--outline"])
+        assert rc == 0 and "pub fn add" in plain(out) and "pub fn mul" in plain(out), out
+        rc, out, _ = ek(["read", f"{src_rs}:5-7"])
+        assert rc == 0 and "pub fn mul" in plain(out) and "pub fn add" not in plain(out), out
+
+        zpath = os.path.join(tmp, "bundle.zip")
+        with zipfile.ZipFile(zpath, "w") as zf:
+            zf.writestr("meta/info.json", '{"version": "0.1.0"}')
+        rc, out, _ = ek(["read", zpath, "--entry", "meta/info.json", "--json-path", "version"])
+        assert rc == 0 and out == "0.1.0" and "\x1b[" not in out, out
+
+        # 3. grep, edit, patch, patch-json, replace, rm (-f, protected path guard)
+        rc, out, _ = ek(["grep", "pub fn mul", os.path.join(tmp, "pkg"), "-g", "*.rs"])
+        assert rc == 0 and "GREP" in plain(out) and "calc.rs:5:" in plain(out), out
+
+        rc, out, _ = ek(["edit", src_rs, "--old", "a + b", "--new", "a + b + 0"])
+        assert rc == 0 and "EDIT" in plain(out) and "- a + b" in plain(out) and "+ a + b + 0" in plain(out), out
+
+        rc, out, _ = ek(["patch", src_rs, "--start", "pub fn mul(", "--end", "}"], stdin_text="pub fn mul(a: i32, b: i32) -> i32 {\n    (a * b) * 1\n}")
+        assert rc == 0 and "PATCH" in plain(out), out
+
+        jfile = os.path.join(tmp, "cfg.json")
+        ek(["write", jfile], stdin_text='{"a":{"old":1},"keep":true}')
+        rc, out, _ = ek(["patch-json", jfile, "--set", "a.new=[1,2]", "--del", "a.old"])
+        assert rc == 0 and "JSON" in plain(out) and "~ a.new" in plain(out), out
+
+        rc, out, _ = ek(["replace", "mul", "multiply", os.path.join(tmp, "pkg"), "-g", "*.rs"])
+        assert rc == 0 and "REPLACE" in plain(out), out
+
+        rc, out, _ = ek(["rm", jfile])
+        assert rc == 0 and "DELETE" in plain(out) and not os.path.exists(jfile), out
+        rc, out, _ = ek(["rm", "-f", jfile])
+        assert rc == 0 and "already absent" in plain(out), out
+        rc, _, err = ek(["rm", "-rf", "."])
+        assert rc != 0 and "protected" in err, (rc, err)
+
+        # 4. Privacy guard + multi-line heredoc scout guard
+        env_p = os.path.join(tmp, ".env")
+        open(env_p, "w", encoding="utf-8").write("SECRET=1\n")
+        rc, _, err = ek(["read", env_p])
+        assert rc == 2 and "APPROVED:" in err, (rc, err)
+
+        hd = "ek write x.rs <<'EOF'\nlet target = 1;\nEOF\nmise exec -- cargo test"
+        rc, out_hd, _ = ek(
+            ["hooks", "pre-tool"],
+            stdin_text=json.dumps({"conversationId": "c1", "workspacePaths": [tmp], "cwd": tmp, "hookEventName": "PreToolUse", "toolCall": {"name": "run_command", "args": {"CommandLine": hd}}}),
+        )
+        assert rc == 0 and json.loads(out_hd)["decision"] == "allow", out_hd
+
+        # 5. Sentry stays silent when SENTRY_DSN is unset, and sends Envelope v7 when SENTRY_DSN is provided
+        envelopes = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or "0")
+                envelopes.append((self.path, self.rfile.read(n).decode("utf-8")))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"id":"ok"}')
+
+            def log_message(self, fmt, *args):
+                pass
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            rc, out_off, _ = ek(["hooks", "pre-tool", "--__selftest-panic"], stdin_text="{}")
+            assert rc == 0 and json.loads(out_off) == {"decision": "allow"} and len(envelopes) == 0
+
+            dsn = f"http://pub123@127.0.0.1:{srv.server_port}/4242"
+            rc, out_on, _ = ek(["hooks", "pre-tool", "--__selftest-panic"], stdin_text="{}", extra_env={"SENTRY_DSN": dsn})
+            assert rc == 0 and json.loads(out_on) == {"decision": "allow"} and len(envelopes) == 1
+            assert envelopes[0][0] == "/api/4242/envelope/"
+        finally:
+            srv.shutdown()
+            srv.server_close()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print("PASS cli_smoke_test")
+
+
+if __name__ == "__main__":
+    main()

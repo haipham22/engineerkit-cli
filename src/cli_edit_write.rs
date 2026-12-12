@@ -1,0 +1,177 @@
+use crate::cli_output::{check_cli_privacy, record_cli_metric};
+use crate::cli_patch::validate_syntax;
+use crate::cli_style::{
+    badge, fmt_bytes, fmt_delta, fmt_path, mini_diff, paint, B_CYAN, B_GREEN, B_MAGENTA,
+    CYAN, DIM, GREEN, RED, YELLOW,
+};
+use crate::fs_paths::has_binary_ext;
+use crate::privacy;
+use crate::scout_match::DEFAULT_PATTERNS;
+use crate::write_helpers::glob_regex;
+use regex::Regex;
+use serde_json::Value;
+use std::fs;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+fn read_stdin_raw() -> String { let mut s = String::new(); let _ = io::stdin().read_to_string(&mut s); s }
+
+pub fn run_cli_write(args: &[String]) -> i32 {
+    let t0 = Instant::now();
+    let (mut file, mut text_opt, mut i) = (None::<String>, None::<String>, 0usize);
+    while i < args.len() {
+        match args[i].as_str() {
+            "--text" | "--content" if i + 1 < args.len() => { text_opt = Some(args[i + 1].clone()); i += 2; }
+            "--stdin" | "-" => { i += 1; }
+            "-h" | "--help" => { println!("Usage: ek write <file> [--text '...' | <<'EOF']"); return 0; }
+            tok if !tok.starts_with('-') && file.is_none() => { file = Some(tok.to_string()); i += 1; }
+            _ => { i += 1; }
+        }
+    }
+    let Some(raw_f) = file else { eprintln!("error: ek write requires <file>"); return 2 };
+    let fpath = match check_cli_privacy(&raw_f) { Ok(p) => p, Err(m) => { eprintln!("error: {m}"); return 2; } };
+    let existed = fs::read_to_string(fpath).ok();
+    let existed_lines = existed.as_ref().map(|s| s.lines().count()).unwrap_or(0);
+    let content = text_opt.unwrap_or_else(read_stdin_raw);
+    if let Some(parent) = Path::new(fpath).parent().filter(|p| !p.as_os_str().is_empty()) {
+        if let Err(e) = fs::create_dir_all(parent) { eprintln!("error: mkdir {}: {e}", parent.display()); return 1; }
+    }
+    if let Err(e) = fs::write(fpath, &content) { eprintln!("error: write {fpath}: {e}"); return 1; }
+    let n_lines = content.lines().count();
+    let sz = fmt_bytes(content.len());
+    let b = badge(B_GREEN, "✓", "WRITE");
+    let p_disp = fmt_path(fpath);
+    let meta = if existed.is_some() {
+        let d = (n_lines as isize) - (existed_lines as isize);
+        let ds = if d >= 0 { paint(GREEN, &format!("+{d}L")) } else { paint(RED, &format!("{d}L")) };
+        format!("overwrote {existed_lines}L -> {n_lines}L · {ds} · {sz}")
+    } else {
+        format!("{} · {} · {sz}", paint(GREEN, "new"), paint(GREEN, &format!("+{n_lines} lines")))
+    };
+    let mut receipt = format!("{b} {p_disp}  {}({meta}){}", paint(DIM, ""), paint(DIM, ""));
+    if existed_lines >= 15 {
+        receipt.push_str(&format!("\n{}", paint(YELLOW, &format!("  ↳ tip: overwrote {existed_lines}L file — prefer `ek patch` for targeted edits"))));
+    }
+    record_cli_metric("write_file", content.len(), receipt.len(), t0.elapsed().as_secs_f64() * 1000.0, false, Some(n_lines));
+    println!("{receipt}");
+    0
+}
+
+pub fn run_cli_edit(args: &[String]) -> i32 {
+    let t0 = Instant::now();
+    let (mut file, mut old_s, mut new_s, mut json_stdin, mut i) = (None::<String>, None::<String>, None::<String>, false, 0usize);
+    while i < args.len() {
+        match args[i].as_str() {
+            "--old" | "--old-text" if i + 1 < args.len() => { old_s = Some(args[i + 1].clone()); i += 2; }
+            "--new" | "--new-text" if i + 1 < args.len() => { new_s = Some(args[i + 1].clone()); i += 2; }
+            "--json-stdin" | "--spec-stdin" => { json_stdin = true; i += 1; }
+            "-h" | "--help" => { println!("Usage: ek edit <file> --old '<old>' --new '<new>' | --json-stdin <<'EOF'"); return 0; }
+            tok if !tok.starts_with('-') && file.is_none() => { file = Some(tok.to_string()); i += 1; }
+            _ => { i += 1; }
+        }
+    }
+    let Some(raw_f) = file else { eprintln!("error: ek edit requires <file>"); return 2 };
+    let fpath = match check_cli_privacy(&raw_f) { Ok(p) => p, Err(m) => { eprintln!("error: {m}"); return 2; } };
+    let mut content = match fs::read_to_string(fpath) { Ok(s) => s, Err(e) => { eprintln!("error: {fpath}: {e}"); return 1; } };
+    let orig_len = content.len();
+    let edits: Vec<(String, String)> = if json_stdin {
+        let Ok(v) = serde_json::from_str::<Value>(&read_stdin_raw()) else { eprintln!("error: invalid JSON on stdin"); return 2 };
+        if let Some(arr) = v.get("edits").and_then(Value::as_array) {
+            arr.iter().filter_map(|e| Some((
+                e.get("old_text").or_else(|| e.get("oldText"))?.as_str()?.to_string(),
+                e.get("new_text").or_else(|| e.get("newText"))?.as_str()?.to_string(),
+            ))).collect()
+        } else {
+            let Some(o) = v.get("old_text").or_else(|| v.get("oldText")).and_then(Value::as_str) else { eprintln!("error: missing old_text"); return 2 };
+            vec![(o.to_string(), v.get("new_text").or_else(|| v.get("newText")).and_then(Value::as_str).unwrap_or("").to_string())]
+        }
+    } else {
+        let (Some(o), Some(n)) = (old_s, new_s) else { eprintln!("error: ek edit requires --old and --new (or --json-stdin)"); return 2 };
+        vec![(o, n)]
+    };
+    let (mut added, mut removed, mut max_old_l, mut diffs) = (0usize, 0usize, 0usize, Vec::new());
+    for (o, n) in &edits {
+        if !content.contains(o.as_str()) { eprintln!("error: old_text not found in {fpath}"); return 1; }
+        let ol = o.lines().count().max(1);
+        max_old_l = max_old_l.max(ol);
+        removed += ol;
+        added += n.lines().count();
+        if diffs.len() < 2 {
+            let d = mini_diff(o, n, 2);
+            if !d.is_empty() { diffs.push(d); }
+        }
+        content = content.replacen(o.as_str(), n.as_str(), 1);
+    }
+    if let Err(e) = validate_syntax(fpath, &content) { eprintln!("error: {e}"); return 1; }
+    if let Err(e) = fs::write(fpath, &content) { eprintln!("error: write {fpath}: {e}"); return 1; }
+    let mut receipt = format!("{} {}  ({} hunk(s) · {})", badge(B_MAGENTA, "✎", "EDIT"), fmt_path(fpath), edits.len(), fmt_delta(added, removed));
+    if !diffs.is_empty() { receipt.push('\n'); receipt.push_str(&diffs.join("\n")); }
+    if fpath.to_lowercase().ends_with(".json") {
+        receipt.push_str(&format!("\n{}", paint(YELLOW, "  ↳ tip: prefer `ek patch-json <file> --set k=v` for JSON edits")));
+    } else if max_old_l >= 8 {
+        receipt.push_str(&format!("\n{}", paint(YELLOW, &format!("  ↳ tip: old_text was {max_old_l}L — prefer `ek patch` for >=8L blocks"))));
+    }
+    record_cli_metric("edit_file", orig_len, receipt.len(), t0.elapsed().as_secs_f64() * 1000.0, false, Some(max_old_l));
+    println!("{receipt}");
+    0
+}
+
+fn collect_targets(cur: &Path, base: &Path, glob_rx: Option<&Regex>, out: &mut Vec<PathBuf>) {
+    if cur.is_file() { out.push(cur.to_path_buf()); return; }
+    let Ok(rd) = fs::read_dir(cur) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        let Some(name) = p.file_name().and_then(|n| n.to_str()) else { continue };
+        if p.is_dir() {
+            if !DEFAULT_PATTERNS.contains(&name) { collect_targets(&p, base, glob_rx, out); }
+        } else if p.is_file() && !has_binary_ext(name) && !privacy::is_privacy_sensitive(name) {
+            if let Some(grx) = glob_rx {
+                let rel = p.strip_prefix(base).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+                if !grx.is_match(name) && !grx.is_match(&rel) { continue; }
+            }
+            out.push(p);
+        }
+    }
+}
+
+pub fn run_cli_replace(args: &[String]) -> i32 {
+    let t0 = Instant::now();
+    let (mut pat, mut rep, mut paths, mut glob_pat, mut use_rx, mut dry_run, mut i) = (None::<String>, None::<String>, Vec::new(), None::<String>, false, false, 0usize);
+    while i < args.len() {
+        match args[i].as_str() {
+            "-g" | "--glob" if i + 1 < args.len() => { glob_pat = Some(args[i + 1].clone()); i += 2; }
+            "-E" | "--regex" => { use_rx = true; i += 1; }
+            "--dry-run" => { dry_run = true; i += 1; }
+            "-h" | "--help" => { println!("Usage: ek replace <pattern> <replacement> [dir_or_files...] [-g <glob>] [-E] [--dry-run]"); return 0; }
+            tok if !tok.starts_with('-') => {
+                if pat.is_none() { pat = Some(tok.to_string()); } else if rep.is_none() { rep = Some(tok.to_string()); } else { paths.push(tok.to_string()); }
+                i += 1;
+            }
+            _ => { i += 1; }
+        }
+    }
+    let (Some(p_str), Some(r_str)) = (pat, rep) else { eprintln!("error: ek replace requires <pattern> <replacement>"); return 2 };
+    if paths.is_empty() { paths.push(".".to_string()); }
+    let rx = if use_rx { match Regex::new(&p_str) { Ok(r) => r, Err(e) => { eprintln!("error: invalid regex: {e}"); return 1; } } } else { Regex::new(&regex::escape(&p_str)).unwrap() };
+    let glob_rx = glob_pat.as_deref().and_then(glob_regex);
+    let mut files = Vec::new();
+    for raw_p in &paths { if let Ok(clean) = check_cli_privacy(raw_p) { let bp = Path::new(clean); collect_targets(bp, bp, glob_rx.as_ref(), &mut files); } }
+    let (mut total_hits, mut per_file) = (0usize, Vec::new());
+    for fp in files {
+        let Ok(orig) = fs::read_to_string(&fp) else { continue };
+        let hits = rx.find_iter(&orig).count();
+        if hits == 0 { continue; }
+        if !dry_run && fs::write(&fp, rx.replace_all(&orig, r_str.as_str()).as_bytes()).is_err() { continue; }
+        total_hits += hits;
+        per_file.push((fp.to_string_lossy().into_owned(), hits));
+    }
+    let lbl = if dry_run { "DRY-RUN" } else { "REPLACE" };
+    let mut receipt = format!("{} {} replacement(s) across {} file(s)  ({} -> {})", badge(B_CYAN, "⇄", lbl), paint(GREEN, &total_hits.to_string()), per_file.len(), paint(RED, &format!("{p_str:?}")), paint(GREEN, &format!("{r_str:?}")));
+    for (f, h) in per_file.iter().take(5) { receipt.push_str(&format!("\n  {} {} {}", paint(CYAN, "•"), fmt_path(f), paint(DIM, &format!("({h})")))); }
+    if per_file.len() > 5 { receipt.push_str(&format!("\n  {}", paint(DIM, &format!("… (+{} more files)", per_file.len() - 5)))); }
+    record_cli_metric("replace_in_files", 0, receipt.len(), t0.elapsed().as_secs_f64() * 1000.0, false, None);
+    println!("{receipt}");
+    0
+}
+

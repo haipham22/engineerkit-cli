@@ -1,0 +1,160 @@
+use crate::audit;
+use crate::privacy;
+use regex::Regex;
+use serde_json::{json, Value};
+use std::env;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+pub const DEFAULT_MAX_OUT: usize = 6000;
+pub const TARGETED_MAX_OUT: usize = 9000;
+pub const RAW_MAX_OUT: usize = 40000;
+
+fn outline_rx() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| {
+        Regex::new(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:fn|struct|enum|trait|impl|mod|def|class|function|interface|type|const|export\s+(?:default\s+)?(?:async\s+)?(?:function|class|const|interface|type))\s+[A-Za-z_][A-Za-z0-9_]*|^\s*#{1,3}\s+\S").unwrap()
+    })
+}
+
+fn fnv1a_hex(text: &str) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in text.as_bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    format!("{h:016x}")
+}
+
+pub fn write_tee(raw: &str) -> Option<PathBuf> {
+    let dir = env::var("MCP_TOOL_HUB_TEE_DIR")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| env::temp_dir().join("ek-mcp-tee"));
+    fs::create_dir_all(&dir).ok()?;
+    let path = dir.join(format!("{}.txt", &fnv1a_hex(raw)[..12]));
+    if !path.exists() {
+        fs::write(&path, raw).ok()?;
+    }
+    Some(path)
+}
+
+pub fn extract_outline(raw: &str, label: &str) -> String {
+    use crate::cli_style::{badge, fmt_path, paint, B_BLUE, DIM};
+    let rx = outline_rx();
+    let lines: Vec<&str> = raw.lines().collect();
+    let mut hits = Vec::new();
+    for (idx, line) in lines.iter().enumerate() {
+        if rx.is_match(line) {
+            let trimmed: String = line.trim_end().chars().take(120).collect();
+            hits.push(format!("{} {trimmed}", paint(DIM, &format!("{:>5}│", idx + 1))));
+        }
+    }
+    let (hdr, p_disp) = (badge(B_BLUE, "📖", "READ"), fmt_path(label));
+    if hits.is_empty() {
+        let preview: Vec<String> = lines.iter().take(30).enumerate().map(|(i, l)| format!("{} {l}", paint(DIM, &format!("{:>5}│", i + 1)))).collect();
+        return format!("{hdr} {p_disp}  (outline · {} lines, top {})\n{}", lines.len(), preview.len(), preview.join("\n"));
+    }
+    format!("{hdr} {p_disp}  (outline · {} symbols in {} lines)\n{}", hits.len(), lines.len(), hits.join("\n"))
+}
+
+pub fn condense_output(raw: &str, max_chars: usize, full_file_lines: Option<&[&str]>) -> String {
+    if raw.len() <= max_chars {
+        return raw.to_string();
+    }
+    let lines: Vec<&str> = raw.lines().collect();
+    if lines.len() <= 8 {
+        let tee = write_tee(raw).map(|p| format!(" — tee: {}", p.display())).unwrap_or_default();
+        let head: String = raw.chars().take(max_chars).collect();
+        return format!("{head}\n... [{} chars omitted{tee}]", raw.len().saturating_sub(head.len()));
+    }
+    let head_budget = (max_chars * 7) / 10;
+    let tail_budget = max_chars.saturating_sub(head_budget);
+    let (mut head_end, mut used) = (0usize, 0usize);
+    while head_end < lines.len() && used + lines[head_end].len() + 1 <= head_budget {
+        used += lines[head_end].len() + 1;
+        head_end += 1;
+    }
+    head_end = head_end.max(1);
+    let (mut tail_start, mut t_used) = (lines.len(), 0usize);
+    while tail_start > head_end && t_used + lines[tail_start - 1].len() + 1 <= tail_budget {
+        t_used += lines[tail_start - 1].len() + 1;
+        tail_start -= 1;
+    }
+    let omitted_count = tail_start.saturating_sub(head_end);
+    if omitted_count == 0 {
+        return raw.to_string();
+    }
+    let rx = outline_rx();
+    let src = full_file_lines.unwrap_or(&lines);
+    let mut syms = Vec::new();
+    for idx in head_end..tail_start.min(src.len()) {
+        if rx.is_match(src[idx]) && syms.len() < 12 {
+            let s: String = src[idx].trim().chars().take(90).collect();
+            syms.push(format!("  L{}: {s}", idx + 1));
+        }
+    }
+    let tee = write_tee(raw).map(|p| format!("tee: {}", p.display())).unwrap_or_default();
+    let sym_block = if syms.is_empty() {
+        String::new()
+    } else {
+        format!(" — omitted symbols:\n{}\n  -> ", syms.join("\n"))
+    };
+    let dropped = raw.len().saturating_sub(used + t_used);
+    format!(
+        "{}\n... [lines {}..{} of {} omitted ({dropped} chars dropped){sym_block}{tee} | pass -s {}, -e {} or -g <pat>] ...\n{}",
+        lines[..head_end].join("\n"),
+        head_end + 1,
+        tail_start,
+        lines.len(),
+        head_end + 1,
+        tail_start,
+        lines[tail_start..].join("\n")
+    )
+}
+
+pub fn select_json_path(raw: &str, dotted: &str) -> Result<String, String> {
+    let root: Value = serde_json::from_str(raw).map_err(|e| format!("invalid JSON: {e}"))?;
+    fn walk(cur: &Value, segs: &[&str]) -> Option<Value> {
+        let Some((&first, rest)) = segs.split_first() else { return Some(cur.clone()) };
+        if first == "*" {
+            let arr = cur.as_array()?;
+            let out: Vec<Value> = arr.iter().filter_map(|item| walk(item, rest)).collect();
+            return Some(Value::Array(out));
+        }
+        if let Some(obj) = cur.as_object() {
+            return walk(obj.get(first)?, rest);
+        }
+        if let (Some(arr), Ok(idx)) = (cur.as_array(), first.parse::<usize>()) {
+            return walk(arr.get(idx)?, rest);
+        }
+        None
+    }
+    let clean = dotted.trim().trim_start_matches('.');
+    let segs: Vec<&str> = if clean.is_empty() { Vec::new() } else { clean.split('.').collect() };
+    let hit = walk(&root, &segs).ok_or_else(|| format!("json_path '{dotted}' not found"))?;
+    match hit {
+        Value::String(s) => Ok(s),
+        other => serde_json::to_string_pretty(&other).map_err(|e| e.to_string()),
+    }
+}
+
+pub fn check_cli_privacy<'a>(raw_path: &'a str) -> Result<&'a str, String> {
+    if privacy::is_privacy_sensitive(raw_path) && !privacy::has_approval_prefix(raw_path) {
+        return Err(format!("Blocked sensitive file '{raw_path}'. Ask the user for permission first, then re-run with APPROVED:{raw_path}"));
+    }
+    Ok(raw_path.strip_prefix("APPROVED:").unwrap_or(raw_path))
+}
+
+pub fn record_cli_metric(tool: &str, raw_chars: usize, out_chars: usize, exec_ms: f64, is_err: bool, input_lines: Option<usize>) {
+    let mut row = json!({
+        "ts": audit::now_sec_ms(), "server": "ek-cli", "tool": tool,
+        "exec_ms": (exec_ms * 100.0).round() / 100.0,
+        "raw_chars": raw_chars, "returned_chars": out_chars, "out_chars": out_chars,
+        "saved_chars": raw_chars.saturating_sub(out_chars), "is_error": is_err,
+    });
+    if let (Some(il), Some(o)) = (input_lines, row.as_object_mut()) { o.insert("input_lines".into(), json!(il)); }
+    audit::append_jsonl("hub-events.jsonl", &row);
+}
