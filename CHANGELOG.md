@@ -1,3 +1,9 @@
+## [0.1.5] (2026-12-12)
+
+### 🚀 Features
+
+* **cli (pure ASCII default):** strip all emojis (`📁`, `📖`, `🔍`) and decorative Unicode ornaments (`●`, `⎿`, `⇄`, `↳`, `•`, `·`, `│`, `──`, `⋮`, `…`, `—`, `✓`) from default plain-text output across all `ek` file commands and privacy notices, collapsing `Write`/`Update`/`Delete` receipts to a single ~9–15 token ASCII line (full styled icons and RGB diffs remain opt-in via `--color` / `--diff`)
+
 ## [0.1.4] (2026-12-12)
 
 ### 🚀 Features
