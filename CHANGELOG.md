@@ -1,3 +1,9 @@
+## [0.1.3] (2026-12-12)
+
+### 🚀 Features
+
+* **cli (`ek edit` multi-hunk):** accept repeatable `--old '<old>' --new '<new>'` pairs in a single `ek edit` invocation with clean `⋮` gap separators between distant hunks in the unified diff view and advertise multi-hunk batching in the File CLI routing cheatsheet
+
 ## [0.1.2] (2026-12-12)
 
 ### 🚀 Features

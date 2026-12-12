@@ -42,7 +42,7 @@ fn session_cheatsheet(roots: &[PathBuf], cwd: &Path, cli_mode: bool) -> String {
              - **Inline-safe caps**: outputs auto-condense at 6,000–9,000 chars with omitted symbol index + `/tmp/ek-mcp-tee/<hash>.txt` tee\n\
              - **Block edit (>=8 lines — default)**: `ek patch src/app.py --near 42 --start 'def foo(' --end 'return bar' <<'EOF'\\n...new block...\\nEOF` (atomic syntax check + 1-line receipt)\n\
              - **JSON / multi-file edit**: `ek patch-json pkg.json --set 'a.b=1' --del 'x.y'`; `ek replace 'oldName' 'newName' src -g '*.ts'`\n\
-             - **Small edit (<=8 lines) / New / Delete**: `ek edit src/app.py --old 'x = 1' --new 'x = 2'`; `ek write src/new.py <<'EOF'\\n...\\nEOF`; `ek rm src/old.py`"
+             - **Small / multi-hunk edit (<=8 lines, repeatable) / New / Delete**: `ek edit src/app.py --old 'x = 1' --new 'x = 2' [--old 'y = 1' --new 'y = 2']`; `ek write src/new.py <<'EOF'\\n...\\nEOF`; `ek rm src/old.py`"
         );
     }
     format!(
@@ -101,7 +101,7 @@ fn redirect_reason(ev: &NormalizedEvent, target_path: &str, roots: &[PathBuf], c
                 let ea: String = non_empty[non_empty.len() - 1].chars().take(70).collect();
                 return format!("File CLI Routing: large block edit (>=8 lines) — run `ek patch '{short}' --start {:?} --end {:?} <<'EOF' ... EOF` via `run_command`.", sa, ea);
             }
-            return format!("File CLI Routing: run `ek edit '{short}' --old '...' --new '...'` (<=8 lines) or `ek patch '{short}' --start '...' --end '...' <<'EOF' ... EOF` (>=8 lines) via `run_command`.");
+            return format!("File CLI Routing: run `ek edit '{short}' --old '...' --new '...' [--old '...' --new '...']` (<=8 lines) or `ek patch '{short}' --start '...' --end '...' <<'EOF' ... EOF` (>=8 lines) via `run_command`.");
         }
         return format!("File CLI Routing: run `ek write '{short}' <<'EOF' ... EOF` via `run_command`.");
     }

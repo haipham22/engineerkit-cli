@@ -61,13 +61,13 @@ pub fn run_cli_write(args: &[String]) -> i32 {
 
 pub fn run_cli_edit(args: &[String]) -> i32 {
     let t0 = Instant::now();
-    let (mut file, mut old_s, mut new_s, mut json_stdin, mut i) = (None::<String>, None::<String>, None::<String>, false, 0usize);
+    let (mut file, mut olds, mut news, mut json_stdin, mut i) = (None::<String>, Vec::new(), Vec::new(), false, 0usize);
     while i < args.len() {
         match args[i].as_str() {
-            "--old" | "--old-text" if i + 1 < args.len() => { old_s = Some(args[i + 1].clone()); i += 2; }
-            "--new" | "--new-text" if i + 1 < args.len() => { new_s = Some(args[i + 1].clone()); i += 2; }
+            "--old" | "--old-text" if i + 1 < args.len() => { olds.push(args[i + 1].clone()); i += 2; }
+            "--new" | "--new-text" if i + 1 < args.len() => { news.push(args[i + 1].clone()); i += 2; }
             "--json-stdin" | "--spec-stdin" => { json_stdin = true; i += 1; }
-            "-h" | "--help" => { println!("Usage: ek edit <file> --old '<old>' --new '<new>' | --json-stdin <<'EOF'"); return 0; }
+            "-h" | "--help" => { println!("Usage: ek edit <file> --old '<old>' --new '<new>' [--old '<old2>' --new '<new2>'...] | --json-stdin <<'EOF'"); return 0; }
             tok if !tok.starts_with('-') && file.is_none() => { file = Some(tok.to_string()); i += 1; }
             _ => { i += 1; }
         }
@@ -88,8 +88,11 @@ pub fn run_cli_edit(args: &[String]) -> i32 {
             vec![(o.to_string(), v.get("new_text").or_else(|| v.get("newText")).and_then(Value::as_str).unwrap_or("").to_string())]
         }
     } else {
-        let (Some(o), Some(n)) = (old_s, new_s) else { eprintln!("error: ek edit requires --old and --new (or --json-stdin)"); return 2 };
-        vec![(o, n)]
+        if olds.is_empty() || olds.len() != news.len() {
+            eprintln!("error: ek edit requires matching --old and --new pairs (got {} --old, {} --new)", olds.len(), news.len());
+            return 2;
+        }
+        olds.into_iter().zip(news).collect()
     };
     let orig_content = content.clone();
     let (mut added, mut removed, mut max_old_l) = (0usize, 0usize, 0usize);

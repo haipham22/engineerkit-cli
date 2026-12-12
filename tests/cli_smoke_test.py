@@ -76,8 +76,10 @@ def main():
         rc, out, _ = ek(["grep", "pub fn mul", os.path.join(tmp, "pkg"), "-g", "*.rs"])
         assert rc == 0 and "GREP" in plain(out) and "calc.rs:5:" in plain(out), out
 
-        rc, out, _ = ek(["edit", src_rs, "--old", "a + b", "--new", "a + b + 0"])
-        assert rc == 0 and "Update(" in plain(out) and " - " in plain(out) and " + " in plain(out) and "a + b + 0" in plain(out), out
+        rc_bad, _, err_bad = ek(["edit", src_rs, "--old", "a + b"])
+        assert rc_bad == 2 and "matching --old and --new" in err_bad, (rc_bad, err_bad)
+        rc, out, _ = ek(["edit", src_rs, "--old", "a + b", "--new", "a + b + 0", "--old", "a * b", "--new", "a * b * 1"])
+        assert rc == 0 and "Update(" in plain(out) and "a + b + 0" in plain(out) and "a * b * 1" in plain(out), out
 
         rc, out, _ = ek(["patch", src_rs, "--start", "pub fn mul(", "--end", "}"], stdin_text="pub fn mul(a: i32, b: i32) -> i32 {\n    (a * b) * 1\n}")
         assert rc == 0 and "Update(" in plain(out), out

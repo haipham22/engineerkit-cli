@@ -129,23 +129,29 @@ pub fn render_hunk(before: &str, after: &str, max_changed: usize) -> String {
     for k in pre.saturating_sub(CTX_LINES)..pre {
         rows.push(fmt_diff_row(k + 1, ' ', old_l[k], None));
     }
-    if rem.len() <= 50 && add.len() <= 50 {
+    if rem.len().saturating_mul(add.len()) <= 62_500 {
         let ops = lcs_ops(rem, add, pre, pre);
-        let (mut idx, mut shown) = (0usize, 0usize);
+        let (mut idx, mut shown, mut in_gap) = (0usize, 0usize, false);
         while idx < ops.len() {
             let (sgn, ln, txt) = ops[idx];
             if sgn == ' ' {
                 let near = (idx.saturating_sub(CTX_LINES)..=(idx + CTX_LINES).min(ops.len() - 1)).any(|p| ops[p].0 != ' ');
-                if near && shown < max_changed { rows.push(fmt_diff_row(ln, ' ', txt, None)); }
+                if near && shown < max_changed {
+                    rows.push(fmt_diff_row(ln, ' ', txt, None));
+                    in_gap = false;
+                } else if !in_gap && shown > 0 && shown < max_changed {
+                    rows.push(paint(DIM, "     ⋮"));
+                    in_gap = true;
+                }
                 idx += 1;
             } else if sgn == '-' && idx + 1 < ops.len() && ops[idx + 1].0 == '+' && shown < max_changed {
                 let (_, nln, ntxt) = ops[idx + 1];
                 rows.push(fmt_diff_row(ln, '-', txt, Some(ntxt)));
                 rows.push(fmt_diff_row(nln, '+', ntxt, Some(txt)));
-                shown += 2; idx += 2;
+                shown += 2; idx += 2; in_gap = false;
             } else {
                 if shown < max_changed { rows.push(fmt_diff_row(ln, sgn, txt, None)); }
-                shown += 1; idx += 1;
+                shown += 1; idx += 1; in_gap = false;
             }
         }
         if shown > max_changed { rows.push(paint(DIM, &format!("       … ({} more changed lines)", shown - max_changed))); }
