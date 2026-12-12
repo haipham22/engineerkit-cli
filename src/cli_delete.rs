@@ -1,5 +1,6 @@
+use crate::cli_diff::{claude_header, render_all_lines, DOT_RED, MINUS_FG};
 use crate::cli_output::{check_cli_privacy, record_cli_metric};
-use crate::cli_style::{badge, fmt_bytes, fmt_path, paint, B_RED, DIM, RED, YELLOW};
+use crate::cli_style::{fmt_bytes, fmt_path, paint, BOLD, DIM, YELLOW};
 use std::env;
 use std::fs;
 use std::path::Path;
@@ -77,7 +78,7 @@ pub fn run_cli_rm(args: &[String]) -> i32 {
         }
         let Ok(st) = fs::symlink_metadata(p) else {
             if force {
-                println!("{} {}  {}", badge(B_RED, "🗑", "DELETE"), fmt_path(fpath), paint(DIM, "(already absent)"));
+                println!("{}", claude_header(DOT_RED, "Delete", "DELETE", &fmt_path(fpath), &paint(DIM, "(already absent)")));
                 continue;
             }
             eprintln!("error: rm {fpath}: No such file or directory");
@@ -90,13 +91,20 @@ pub fn run_cli_rm(args: &[String]) -> i32 {
             }
             let (fcount, bytes) = count_dir_files(p);
             if let Err(e) = fs::remove_dir_all(p) { eprintln!("error: rm -r {fpath}: {e}"); return 1; }
-            let msg = format!("{} {}/  ({} · {})", badge(B_RED, "🗑", "DELETE"), fmt_path(fpath.trim_end_matches('/')), paint(YELLOW, &format!("dir · {fcount} files")), fmt_bytes(bytes));
+            let sum = format!("Removed directory ({} · {})", paint(YELLOW, &format!("dir · {fcount} files")), fmt_bytes(bytes));
+            let msg = claude_header(DOT_RED, "Delete", "DELETE", &format!("{}/", fmt_path(fpath.trim_end_matches('/'))), &sum);
             record_cli_metric("delete_file", bytes, msg.len(), t0.elapsed().as_secs_f64() * 1000.0, false, None);
             println!("{msg}");
         } else {
-            let meta = fs::read_to_string(p).ok().map(|s| (s.lines().count(), s.len())).unwrap_or((0, st.len() as usize));
+            let orig_txt = fs::read_to_string(p).ok();
+            let meta = orig_txt.as_ref().map(|s| (s.lines().count(), s.len())).unwrap_or((0, st.len() as usize));
             if let Err(e) = fs::remove_file(p) { eprintln!("error: rm {fpath}: {e}"); return 1; }
-            let msg = format!("{} {}  ({} · {})", badge(B_RED, "🗑", "DELETE"), fmt_path(fpath), paint(RED, &format!("-{} lines", meta.0)), fmt_bytes(meta.1));
+            let sum = format!("Removed {} line{} ({} · {})", paint(BOLD, &meta.0.to_string()), if meta.0 == 1 { "" } else { "s" }, paint(MINUS_FG, &format!("-{}", meta.0)), fmt_bytes(meta.1));
+            let mut msg = claude_header(DOT_RED, "Delete", "DELETE", &fmt_path(fpath), &sum);
+            if let Some(ref txt) = orig_txt {
+                let prev = render_all_lines(txt, '-', 5);
+                if !prev.is_empty() { msg.push('\n'); msg.push_str(&prev); }
+            }
             record_cli_metric("delete_file", meta.1, msg.len(), t0.elapsed().as_secs_f64() * 1000.0, false, None);
             println!("{msg}");
         }

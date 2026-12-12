@@ -77,7 +77,7 @@ def main():
         assert rc == 0 and "GREP" in plain(out) and "calc.rs:5:" in plain(out), out
 
         rc, out, _ = ek(["edit", src_rs, "--old", "a + b", "--new", "a + b + 0"])
-        assert rc == 0 and "EDIT" in plain(out) and "- a + b" in plain(out) and "+ a + b + 0" in plain(out), out
+        assert rc == 0 and "EDIT" in plain(out) and " - " in plain(out) and " + " in plain(out) and "a + b + 0" in plain(out), out
 
         rc, out, _ = ek(["patch", src_rs, "--start", "pub fn mul(", "--end", "}"], stdin_text="pub fn mul(a: i32, b: i32) -> i32 {\n    (a * b) * 1\n}")
         assert rc == 0 and "PATCH" in plain(out), out

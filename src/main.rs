@@ -1,6 +1,7 @@
 mod adapter;
 mod audit;
 mod cli_delete;
+mod cli_diff;
 mod cli_edit_write;
 mod cli_grep;
 mod cli_output;

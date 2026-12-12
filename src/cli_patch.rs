@@ -1,7 +1,6 @@
+use crate::cli_diff::{claude_header, claude_stat, render_hunk, DOT_BLUE};
 use crate::cli_output::{check_cli_privacy, record_cli_metric};
-use crate::cli_style::{
-    badge, fmt_delta, fmt_path, mini_diff, paint, B_BLUE, B_YELLOW, CYAN, DIM, GREEN, RED,
-};
+use crate::cli_style::{fmt_path, paint, CYAN, DIM, GREEN, RED};
 use serde_json::{Map, Value};
 use std::fs;
 use std::io::{self, Read};
@@ -85,7 +84,7 @@ pub fn run_cli_patch(args: &[String]) -> i32 {
     if specs.is_empty() { eprintln!("error: no patch blocks provided"); return 2; }
 
     let mut lines: Vec<String> = orig.lines().map(String::from).collect();
-    let (trail_nl, mut resolved, mut input_lines, mut added_l, mut diffs) = (orig.ends_with('\n'), Vec::new(), 0usize, 0usize, Vec::new());
+    let (trail_nl, mut resolved, mut input_lines, mut added_l) = (orig.ends_with('\n'), Vec::new(), 0usize, 0usize);
     for sp in &specs {
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
         let s_idx = match find_anchor_line(&refs, &sp.start, 0, sp.near) { Ok(x) => x, Err(e) => { eprintln!("error: {e}"); return 1; } };
@@ -95,12 +94,7 @@ pub fn run_cli_patch(args: &[String]) -> i32 {
         };
         input_lines += e_idx - s_idx + 1;
         added_l += if sp.new_text.is_empty() { 0 } else { sp.new_text.lines().count() };
-        if diffs.is_empty() {
-            let old_blk = lines[s_idx..=e_idx].join("\n");
-            let d = mini_diff(&old_blk, &sp.new_text, 2);
-            if !d.is_empty() { diffs.push(d); }
-        }
-        resolved.push((s_idx, e_idx, &sp.new_text));
+        resolved.push((s_idx, e_idx, sp.new_text.as_str()));
     }
     resolved.sort_by(|a, b| b.0.cmp(&a.0));
     for i in 0..resolved.len().saturating_sub(1) {
@@ -116,8 +110,10 @@ pub fn run_cli_patch(args: &[String]) -> i32 {
     let syn = match validate_syntax(fpath, &updated) { Ok(s) => s, Err(e) => { eprintln!("error: {e}"); return 1; } };
     if let Err(e) = fs::write(fpath, &updated) { eprintln!("error: write {fpath}: {e}"); return 1; }
     let rng = paint(CYAN, &format!("L{first_s}..L{last_e}"));
-    let mut receipt = format!("{} {}  {rng}  ({} block(s) · {} · {})", badge(B_YELLOW, "⚡", "PATCH"), fmt_path(fpath), specs.len(), fmt_delta(added_l, input_lines), paint(DIM, &format!("syntax:{syn}")));
-    if !diffs.is_empty() { receipt.push('\n'); receipt.push_str(&diffs.join("\n")); }
+    let sum = format!("{rng} · {} · {}", claude_stat(added_l, input_lines), paint(DIM, &format!("syntax:{syn}")));
+    let mut receipt = claude_header(DOT_BLUE, "Update", "PATCH", &fmt_path(fpath), &sum);
+    let hunk = render_hunk(&orig, &updated, 6);
+    if !hunk.is_empty() { receipt.push('\n'); receipt.push_str(&hunk); }
     record_cli_metric("patch_anchor", orig.len(), receipt.len(), t0.elapsed().as_secs_f64() * 1000.0, false, Some(input_lines));
     println!("{receipt}");
     0
@@ -185,8 +181,11 @@ pub fn run_cli_patch_json(args: &[String]) -> i32 {
     let mut rendered = serde_json::to_string_pretty(&doc).unwrap_or_default();
     rendered.push('\n');
     if let Err(e) = fs::write(fpath, &rendered) { eprintln!("error: write {fpath}: {e}"); return 1; }
-    let mut receipt = format!("{} {}  (updated {} · deleted {})", badge(B_BLUE, "⚙", "JSON"), fmt_path(fpath), paint(GREEN, &updated_n.to_string()), paint(RED, &removed_n.to_string()));
+    let sum = format!("updated {} · deleted {}", paint(GREEN, &updated_n.to_string()), paint(RED, &removed_n.to_string()));
+    let mut receipt = claude_header(DOT_BLUE, "Update", "JSON", &fmt_path(fpath), &sum);
     for p in preview.iter().take(5) { receipt.push('\n'); receipt.push_str(p); }
+    let hunk = render_hunk(&orig, &rendered, 6);
+    if !hunk.is_empty() { receipt.push('\n'); receipt.push_str(&hunk); }
     record_cli_metric("patch_json", orig.len(), receipt.len(), t0.elapsed().as_secs_f64() * 1000.0, false, None);
     println!("{receipt}");
     0

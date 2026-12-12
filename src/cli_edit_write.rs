@@ -1,9 +1,7 @@
 use crate::cli_output::{check_cli_privacy, record_cli_metric};
 use crate::cli_patch::validate_syntax;
-use crate::cli_style::{
-    badge, fmt_bytes, fmt_delta, fmt_path, mini_diff, paint, B_CYAN, B_GREEN, B_MAGENTA,
-    CYAN, DIM, GREEN, RED, YELLOW,
-};
+use crate::cli_diff::{claude_header, claude_stat, render_all_lines, render_hunk, DOT_BLUE, DOT_GREEN, PLUS_FG};
+use crate::cli_style::{badge, fmt_bytes, fmt_path, paint, B_CYAN, BOLD, CYAN, DIM, GREEN, RED, YELLOW};
 use crate::fs_paths::has_binary_ext;
 use crate::privacy;
 use crate::scout_match::DEFAULT_PATTERNS;
@@ -40,16 +38,20 @@ pub fn run_cli_write(args: &[String]) -> i32 {
     if let Err(e) = fs::write(fpath, &content) { eprintln!("error: write {fpath}: {e}"); return 1; }
     let n_lines = content.lines().count();
     let sz = fmt_bytes(content.len());
-    let b = badge(B_GREEN, "✓", "WRITE");
     let p_disp = fmt_path(fpath);
-    let meta = if existed.is_some() {
-        let d = (n_lines as isize) - (existed_lines as isize);
-        let ds = if d >= 0 { paint(GREEN, &format!("+{d}L")) } else { paint(RED, &format!("{d}L")) };
-        format!("overwrote {existed_lines}L -> {n_lines}L · {ds} · {sz}")
+    let mut receipt = if let Some(ref prev) = existed {
+        let sum = format!("Overwrote {existed_lines} -> {n_lines} lines · {sz}");
+        let mut r = claude_header(DOT_GREEN, "Write", "WRITE", &p_disp, &sum);
+        let h = render_hunk(prev, &content, 6);
+        if !h.is_empty() { r.push('\n'); r.push_str(&h); }
+        r
     } else {
-        format!("{} · {} · {sz}", paint(GREEN, "new"), paint(GREEN, &format!("+{n_lines} lines")))
+        let sum = format!("Wrote {} line{} ({} · {sz})", paint(BOLD, &n_lines.to_string()), if n_lines == 1 { "" } else { "s" }, paint(PLUS_FG, &format!("+{n_lines}")));
+        let mut r = claude_header(DOT_GREEN, "Write", "WRITE", &p_disp, &sum);
+        let prev_blk = render_all_lines(&content, '+', 8);
+        if !prev_blk.is_empty() { r.push('\n'); r.push_str(&prev_blk); }
+        r
     };
-    let mut receipt = format!("{b} {p_disp}  {}({meta}){}", paint(DIM, ""), paint(DIM, ""));
     if existed_lines >= 15 {
         receipt.push_str(&format!("\n{}", paint(YELLOW, &format!("  ↳ tip: overwrote {existed_lines}L file — prefer `ek patch` for targeted edits"))));
     }
@@ -90,23 +92,21 @@ pub fn run_cli_edit(args: &[String]) -> i32 {
         let (Some(o), Some(n)) = (old_s, new_s) else { eprintln!("error: ek edit requires --old and --new (or --json-stdin)"); return 2 };
         vec![(o, n)]
     };
-    let (mut added, mut removed, mut max_old_l, mut diffs) = (0usize, 0usize, 0usize, Vec::new());
+    let orig_content = content.clone();
+    let (mut added, mut removed, mut max_old_l) = (0usize, 0usize, 0usize);
     for (o, n) in &edits {
         if !content.contains(o.as_str()) { eprintln!("error: old_text not found in {fpath}"); return 1; }
         let ol = o.lines().count().max(1);
         max_old_l = max_old_l.max(ol);
         removed += ol;
         added += n.lines().count();
-        if diffs.len() < 2 {
-            let d = mini_diff(o, n, 2);
-            if !d.is_empty() { diffs.push(d); }
-        }
         content = content.replacen(o.as_str(), n.as_str(), 1);
     }
     if let Err(e) = validate_syntax(fpath, &content) { eprintln!("error: {e}"); return 1; }
     if let Err(e) = fs::write(fpath, &content) { eprintln!("error: write {fpath}: {e}"); return 1; }
-    let mut receipt = format!("{} {}  ({} hunk(s) · {})", badge(B_MAGENTA, "✎", "EDIT"), fmt_path(fpath), edits.len(), fmt_delta(added, removed));
-    if !diffs.is_empty() { receipt.push('\n'); receipt.push_str(&diffs.join("\n")); }
+    let mut receipt = claude_header(DOT_BLUE, "Update", "EDIT", &fmt_path(fpath), &claude_stat(added, removed));
+    let hunk = render_hunk(&orig_content, &content, 6);
+    if !hunk.is_empty() { receipt.push('\n'); receipt.push_str(&hunk); }
     if fpath.to_lowercase().ends_with(".json") {
         receipt.push_str(&format!("\n{}", paint(YELLOW, "  ↳ tip: prefer `ek patch-json <file> --set k=v` for JSON edits")));
     } else if max_old_l >= 8 {
