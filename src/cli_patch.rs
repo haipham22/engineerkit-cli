@@ -1,6 +1,7 @@
 use crate::cli_diff::{claude_header, claude_stat, render_hunk, DOT_GREEN};
 use crate::cli_output::{check_cli_privacy, record_cli_metric};
 use crate::cli_style::{consume_display_flag, paint, sep_dot, DIM, GREEN, RED};
+use crate::user_diff;
 use serde_json::{Map, Value};
 use std::fs;
 use std::io::{self, Read};
@@ -110,6 +111,8 @@ pub fn run_cli_patch(args: &[String]) -> i32 {
     if trail_nl && !updated.is_empty() { updated.push('\n'); }
     let syn = match validate_syntax(fpath, &updated) { Ok(s) => s, Err(e) => { eprintln!("error: {e}"); return 1; } };
     if let Err(e) = fs::write(fpath, &updated) { eprintln!("error: write {fpath}: {e}"); return 1; }
+    let plain_sum = if syn == "ok" { user_diff::plain_stat(added_l, input_lines) } else { format!("{} (syntax:{syn})", user_diff::plain_stat(added_l, input_lines)) };
+    user_diff::record_edit_diff("Update", fpath, &plain_sum, &orig, &updated);
     let sum = if syn == "ok" { claude_stat(added_l, input_lines) } else { format!("{} {}", claude_stat(added_l, input_lines), paint(DIM, &format!("(syntax:{syn})"))) };
     let mut receipt = claude_header(DOT_GREEN, "Update", fpath, &sum);
     let hunk = render_hunk(&orig, &updated, 24);
@@ -182,6 +185,7 @@ pub fn run_cli_patch_json(args: &[String]) -> i32 {
     let mut rendered = serde_json::to_string_pretty(&doc).unwrap_or_default();
     rendered.push('\n');
     if let Err(e) = fs::write(fpath, &rendered) { eprintln!("error: write {fpath}: {e}"); return 1; }
+    user_diff::record_edit_diff("Update", fpath, &format!("updated {updated_n}, deleted {removed_n}"), &orig, &rendered);
     let sum = format!("updated {}{}deleted {}", paint(GREEN, &updated_n.to_string()), sep_dot(), paint(RED, &removed_n.to_string()));
     let mut receipt = claude_header(DOT_GREEN, "Update", fpath, &sum);
     for p in preview.iter().take(5) { receipt.push('\n'); receipt.push_str(p); }

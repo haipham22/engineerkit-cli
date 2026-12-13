@@ -4,6 +4,7 @@ use crate::cli_diff::{claude_header, claude_stat, render_all_lines, render_hunk,
 use crate::cli_style::{badge, consume_display_flag, fmt_bytes, fmt_path, paint, sep_dot, tip_line, use_color, use_diff, B_CYAN, BOLD, CYAN, DIM, GREEN, RED};
 use crate::fs_paths::has_binary_ext;
 use crate::privacy;
+use crate::user_diff;
 use crate::scout_match::DEFAULT_PATTERNS;
 use crate::write_helpers::glob_regex;
 use regex::Regex;
@@ -41,11 +42,13 @@ pub fn run_cli_write(args: &[String]) -> i32 {
     let sz = fmt_bytes(content.len());
     let mut receipt = if let Some(ref prev) = existed {
         let sum = format!("Overwrote {existed_lines} -> {n_lines} lines ({sz})");
+        user_diff::record_edit_diff("Write", fpath, &sum, prev, &content);
         let mut r = claude_header(DOT_GREEN, "Write", fpath, &sum);
         let h = render_hunk(prev, &content, 24);
         if !h.is_empty() { r.push('\n'); r.push_str(&h); }
         r
     } else {
+        user_diff::record_new_file_diff(fpath, &format!("Wrote {n_lines} line{} (+{n_lines}, {sz})", if n_lines == 1 { "" } else { "s" }), &content);
         let sum = format!("Wrote {} line{} ({}{}{sz})", paint(BOLD, &n_lines.to_string()), if n_lines == 1 { "" } else { "s" }, paint(PLUS_FG, &format!("+{n_lines}")), sep_dot());
         let mut r = claude_header(DOT_GREEN, "Write", fpath, &sum);
         let prev_blk = render_all_lines(&content, '+', 12);
@@ -96,7 +99,7 @@ pub fn run_cli_edit(args: &[String]) -> i32 {
         }
         olds.into_iter().zip(news).collect()
     };
-    let orig_content = if use_diff() { Some(content.clone()) } else { None };
+    let orig_content = if use_diff() || user_diff::is_queue_active() { Some(content.clone()) } else { None };
     let (mut added, mut removed, mut max_old_l) = (0usize, 0usize, 0usize);
     for (o, n) in &edits {
         if !content.contains(o.as_str()) { eprintln!("error: old_text not found in {fpath}"); return 1; }
@@ -110,6 +113,7 @@ pub fn run_cli_edit(args: &[String]) -> i32 {
     if let Err(e) = fs::write(fpath, &content) { eprintln!("error: write {fpath}: {e}"); return 1; }
     let mut receipt = claude_header(DOT_GREEN, "Update", fpath, &claude_stat(added, removed));
     if let Some(ref before) = orig_content {
+        user_diff::record_edit_diff("Update", fpath, &user_diff::plain_stat(added, removed), before, &content);
         let hunk = render_hunk(before, &content, 24);
         if !hunk.is_empty() { receipt.push('\n'); receipt.push_str(&hunk); }
     }
@@ -169,9 +173,14 @@ pub fn run_cli_replace(args: &[String]) -> i32 {
         let Ok(orig) = fs::read_to_string(&fp) else { continue };
         let hits = rx.find_iter(&orig).count();
         if hits == 0 { continue; }
-        if !dry_run && fs::write(&fp, rx.replace_all(&orig, r_str.as_str()).as_bytes()).is_err() { continue; }
+        let fp_s = fp.to_string_lossy().into_owned();
+        if !dry_run {
+            let replaced = rx.replace_all(&orig, r_str.as_str()).into_owned();
+            if fs::write(&fp, replaced.as_bytes()).is_err() { continue; }
+            user_diff::record_edit_diff("Replace", &fp_s, &format!("{hits} replacement(s)"), &orig, &replaced);
+        }
         total_hits += hits;
-        per_file.push((fp.to_string_lossy().into_owned(), hits));
+        per_file.push((fp_s, hits));
     }
     let lbl = if dry_run { "DRY-RUN" } else { "REPLACE" };
     let mut receipt = format!("{} {} replacement(s) across {} file(s)  ({} -> {})", badge(B_CYAN, "⇄", lbl), paint(GREEN, &total_hits.to_string()), per_file.len(), paint(RED, &format!("{p_str:?}")), paint(GREEN, &format!("{r_str:?}")));

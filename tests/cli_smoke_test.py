@@ -32,7 +32,7 @@ def main():
             "EK_CONFIG_GLOBAL": "/nonexistent", "PLUGIN_ROOT": tmp,
             "TERM": "xterm-256color",
         }
-        for k in ("NO_COLOR", "EK_COLOR", "EK_DIFF", "SENTRY_DSN", "EK_NO_TELEMETRY", "DO_NOT_TRACK", "CLAUDE_PLUGIN_ROOT"):
+        for k in ("NO_COLOR", "EK_COLOR", "EK_DIFF", "SENTRY_DSN", "EK_NO_TELEMETRY", "DO_NOT_TRACK", "CLAUDE_PLUGIN_ROOT", "ANTIGRAVITY_CONVERSATION_ID", "CLAUDE_SESSION_ID", "EK_SESSION_ID", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "EK_NO_USER_DIFF"):
             base_env.pop(k, None)
 
         def ek(args, stdin_text=None, extra_env=None):
@@ -149,6 +149,27 @@ def main():
         finally:
             srv.shutdown()
             srv.server_close()
+
+        # 6. User-only side-channel diff (Antigravity post-invocation user_markdown + Claude post-tool systemMessage)
+        qdir = os.path.join(tmp, "udiff-q")
+        sid = "smoke-udiff-1"
+        uenv = {"ANTIGRAVITY_CONVERSATION_ID": sid, "EK_DIFF_QUEUE_DIR": qdir}
+        rc, out_u, _ = ek(["edit", src_rs, "--old", "a + b + 2", "--new", "a + b + 3"], extra_env=uenv)
+        assert rc == 0 and "a + b + 3" not in out_u, out_u
+        pev = json.dumps({"hookEventName": "PostInvocation", "conversationId": sid, "cwd": tmp, "workspacePaths": [tmp]})
+        rc, out_pi, _ = ek(["hooks", "post-invocation"], stdin_text=pev, extra_env=uenv)
+        pi_sm = json.loads(out_pi)["injectSteps"][0]["systemMessage"]
+        assert rc == 0 and pi_sm["systemMessage"] == "" and "+    a + b + 3" in pi_sm["metadata"]["user_markdown"], pi_sm
+        rc, out_pi2, _ = ek(["hooks", "post-invocation"], stdin_text=pev, extra_env=uenv)
+        assert rc == 0 and json.loads(out_pi2) == {}, out_pi2
+
+        cc_env = {"CLAUDECODE": "1", "EK_DIFF_QUEUE_DIR": qdir}
+        rc, _, _ = ek(["edit", src_rs, "--old", "a + b + 3", "--new", "a + b + 4"], extra_env=cc_env)
+        assert rc == 0
+        cc_ev = json.dumps({"session_id": "cc-smoke", "cwd": tmp, "tool_name": "Bash", "tool_input": {"command": "ek edit"}})
+        rc, out_cc, _ = ek(["hooks", "post-tool"], stdin_text=cc_ev, extra_env=cc_env)
+        cc_obj = json.loads(out_cc)
+        assert rc == 0 and cc_obj.get("continue") is True and "+    a + b + 4" in cc_obj.get("systemMessage", ""), cc_obj
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("PASS cli_smoke_test")

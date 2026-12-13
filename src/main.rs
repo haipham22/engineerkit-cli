@@ -25,6 +25,7 @@ mod scout_match;
 mod sentry;
 mod shell_parse;
 mod shell_read;
+mod user_diff;
 mod write_guards;
 mod write_helpers;
 
@@ -78,7 +79,8 @@ fn print_hooks_list() -> i32 {
     println!("  ek hooks pre-invocation   dev-rules-reminder + notice-flush (Antigravity)");
     println!("  ek hooks user-prompt      dev-rules-reminder (Claude Code)");
     println!("  ek hooks pre-tool         metrics-tap + scout/privacy + write-guards + fs-router + factory");
-    println!("  ek hooks post-tool        metrics-tap --post + post-edit-simplify-reminder");
+    println!("  ek hooks post-tool        metrics-tap --post + post-edit-simplify-reminder (+ Claude user-diff)");
+    println!("  ek hooks post-invocation  flush user-only markdown diffs (Antigravity)");
     println!("File CLI commands (default — zero MCP daemon):");
     println!("  ek ls | ek grep | ek read | ek patch | ek patch-json | ek replace | ek edit | ek write | ek rm");
     0
@@ -141,6 +143,7 @@ fn run() -> i32 {
                 "pre-invocation" | "user-prompt" => lifecycle::run_user_prompt(&payload, t0),
                 "pre-tool" => lifecycle::run_pre_tool(&payload, t0),
                 "post-tool" => lifecycle::run_post_tool(&payload, t0),
+                "post-invocation" => lifecycle::run_post_invocation(&payload, t0),
                 "mcp-privacy-guard" | "mcp_file_privacy_guard" | "mcp_file_privacy_guard.py" => privacy::run_mcp_privacy_guard(&payload, t0),
                 "privacy-block" | "privacy_block" | "privacy_block.py" => privacy::run_privacy_block(&payload, t0),
                 "scout-block" | "scout_block" | "scout_block.py" => scout_block::run_scout_block(&payload, t0),

@@ -23,7 +23,14 @@ const CTX_LINES: usize = 3;
 pub fn clean_rel_path(raw: &str) -> String {
     let p = Path::new(raw);
     if let Ok(cwd) = env::current_dir() {
-        if let Ok(rel) = p.strip_prefix(&cwd) {
+        let rel_opt = p.strip_prefix(&cwd).ok().map(Path::to_path_buf).or_else(|| {
+            let cp = std::fs::canonicalize(p).ok().or_else(|| {
+                Some(std::fs::canonicalize(p.parent()?).ok()?.join(p.file_name()?))
+            })?;
+            let cc = std::fs::canonicalize(&cwd).unwrap_or(cwd);
+            cp.strip_prefix(&cc).ok().map(Path::to_path_buf)
+        });
+        if let Some(rel) = rel_opt {
             let s = rel.to_string_lossy().replace('\\', "/");
             if !s.is_empty() { return s; }
         }
@@ -95,7 +102,7 @@ fn fmt_diff_row(lineno: usize, sign: char, text: &str, peer: Option<&str>) -> St
     format!("{row_bg}{gut_fg}{lineno:>6} {sign} {code_s}{pad}{RESET}")
 }
 
-fn lcs_ops<'a>(rem: &[&'a str], add: &[&'a str], base_old: usize, base_new: usize) -> Vec<(char, usize, &'a str)> {
+pub(crate) fn lcs_ops<'a>(rem: &[&'a str], add: &[&'a str], base_old: usize, base_new: usize) -> Vec<(char, usize, &'a str)> {
     let (m, n) = (rem.len(), add.len());
     let mut dp = vec![vec![0u16; n + 1]; m + 1];
     for i in (0..m).rev() {

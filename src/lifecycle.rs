@@ -7,6 +7,7 @@ use crate::notice_flush;
 use crate::post_and_session;
 use crate::privacy;
 use crate::scout_block;
+use crate::user_diff;
 use crate::write_guards;
 use serde_json::{json, Value};
 use std::time::Instant;
@@ -137,8 +138,41 @@ pub fn run_post_tool(payload: &Value, t0: Instant) -> i32 {
         }
         return adapter::emit_allow(&ev, "post-tool", "PostToolUse", true, t0);
     }
+    let ctx = if matches!(ev.tool_name.as_str(), "Edit" | "Write" | "MultiEdit") {
+        post_and_session::evaluate_post_edit_reminder(&ev, &cfg)
+    } else {
+        None
+    };
+    let sys_msg = if matches!(ev.tool_name.as_str(), "Bash" | "Edit" | "Write" | "MultiEdit") {
+        user_diff::flush_user_diffs(&ev, &cfg)
+    } else {
+        None
+    };
+    if ctx.is_some() || sys_msg.is_some() {
+        audit::record_hook_event("post-tool", &ev, "PostToolUse", "allow", None, t0);
+        let mut out = serde_json::Map::new();
+        out.insert("continue".into(), json!(true));
+        if let Some(c) = ctx { out.insert("additionalContext".into(), json!(c)); }
+        if let Some(m) = sys_msg { out.insert("systemMessage".into(), json!(m)); }
+        println!("{}", Value::Object(out));
+        return 0;
+    }
     if matches!(ev.tool_name.as_str(), "Edit" | "Write" | "MultiEdit") {
-        return post_and_session::run_post_edit_reminder(payload, t0);
+        return adapter::emit_allow(&ev, "post_edit_simplify_reminder.py", "PostToolUse", false, t0);
+    }
+    0
+}
+
+pub fn run_post_invocation(payload: &Value, t0: Instant) -> i32 {
+    let ev = adapter::normalize_event(payload);
+    if ev.runtime != Runtime::Antigravity { return 0; }
+    let cfg = adapter::load_config(&ev.cwd, ev.runtime);
+    if let Some(md) = user_diff::flush_user_diffs(&ev, &cfg) {
+        audit::record_hook_event("post-invocation", &ev, "PostInvocation", "inject", None, t0);
+        println!("{}", json!({"injectSteps": [user_diff::user_markdown_step(&md)]}));
+    } else {
+        audit::record_hook_event("post-invocation", &ev, "PostInvocation", "noop", None, t0);
+        println!("{{}}");
     }
     0
 }

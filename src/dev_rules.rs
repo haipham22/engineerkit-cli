@@ -2,6 +2,7 @@ use crate::adapter::{self, NormalizedEvent, Runtime};
 use crate::audit;
 use crate::dev_rules_env::build_reminder_context;
 use crate::notice_flush;
+use crate::user_diff;
 use serde_json::{json, Map, Value};
 use std::env;
 use std::fs::{self, File};
@@ -192,5 +193,15 @@ pub fn run_pre_invocation(payload: &Value, t0: Instant) -> i32 {
         parts.push(rules_text);
     }
     parts.extend(notice_flush::flush_notices_vec(&ev));
-    adapter::emit_inject(&ev, "pre-invocation", "PreInvocation", &parts.join("\n\n"), t0)
+    let mut steps = Vec::new();
+    let joined = parts.join("\n\n");
+    if !joined.is_empty() {
+        steps.push(json!({"systemMessage": {"systemMessage": joined}}));
+    }
+    if let Some(md) = user_diff::flush_user_diffs(&ev, &cfg) {
+        steps.push(user_diff::user_markdown_step(&md));
+    }
+    audit::record_hook_event("pre-invocation", &ev, "PreInvocation", if steps.is_empty() { "noop" } else { "inject" }, None, t0);
+    if steps.is_empty() { println!("{{}}"); } else { println!("{}", json!({"injectSteps": steps})); }
+    0
 }
