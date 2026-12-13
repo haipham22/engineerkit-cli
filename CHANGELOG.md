@@ -1,3 +1,9 @@
+## [0.1.11] (2026-12-13)
+
+### 🚀 Features
+
+* **hooks (`fs_router` cheatsheet):** add "Prefer over native file tools" bullet — `ek edit`/`ek patch` instead of the `Edit` tool and `ek write` instead of `Write` for non-interactive changes (measured −40% update cost-eq: 625t vs 1,097t per edit; native Edit is Claude Code's biggest remaining adoption gap at 373 calls/7d vs ~3 ek edits)
+
 ## [0.1.10] (2026-12-13)
 
 ### 🚀 Features

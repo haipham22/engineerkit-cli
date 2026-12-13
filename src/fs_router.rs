@@ -42,7 +42,8 @@ fn session_cheatsheet(roots: &[PathBuf], cwd: &Path, cli_mode: bool) -> String {
              - **Inline-safe caps**: outputs auto-condense at 5,500–7,600 bytes with omitted symbol index + `/tmp/ek-mcp-tee/<hash>.txt` tee\n\
              - **Block edit (>=8 lines — default)**: `ek patch src/app.py --near 42 --start 'def foo(' --end 'return bar' <<'EOF'\\n...new block...\\nEOF` (atomic syntax check + 1-line receipt)\n\
              - **JSON / multi-file edit**: `ek patch-json pkg.json --set 'a.b=1' --del 'x.y'`; `ek replace 'oldName' 'newName' src -g '*.ts'`\n\
-             - **Small / multi-hunk edit (<=8 lines, repeatable) / New / Delete**: `ek edit src/app.py --old 'x = 1' --new 'x = 2' [--old 'y = 1' --new 'y = 2']`; `ek write src/new.py <<'EOF'\\n...\\nEOF`; `ek rm src/old.py`"
+             - **Small / multi-hunk edit (<=8 lines, repeatable) / New / Delete**: `ek edit src/app.py --old 'x = 1' --new 'x = 2' [--old 'y = 1' --new 'y = 2']`; `ek write src/new.py <<'EOF'\\n...\\nEOF`; `ek rm src/old.py`\n\
+             - **Prefer over native file tools**: for any non-interactive change use `ek edit`/`ek patch` instead of the `Edit` tool and `ek write` instead of `Write` (~-40% update tokens, 1-line receipts; measured 625t vs 1097t cost-eq per edit); reserve native `Edit`/`Write` only for interactive tool-loop iterations"
         );
     }
     format!(
