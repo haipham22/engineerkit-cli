@@ -5,7 +5,6 @@ edition = "2021"
 description = "Fast native Rust file CRUD & lifecycle hooks CLI for AI coding agents (Claude Code, Antigravity)"
 license = "MIT"
 repository = "https://github.com/haipham22/engineerkit-cli"
-homepage = "https://github.com/haipham22/engineerkit-cli"
 keywords = ["cli", "ai-agents", "claude-code", "hooks", "developer-tools"]
 categories = ["command-line-utilities", "development-tools"]
 

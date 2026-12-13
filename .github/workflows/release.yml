@@ -27,13 +27,15 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       should_release: ${{ steps.ver.outputs.should_release }}
+      create_tag: ${{ steps.ver.outputs.create_tag }}
+      build_ref: ${{ steps.ver.outputs.build_ref }}
       version: ${{ steps.ver.outputs.version }}
       tag: ${{ steps.ver.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Check Cargo.toml version and create tag if new
+      - name: Check Cargo.toml version
         id: ver
         run: |
           if [ -n "${{ github.event.inputs.tag }}" ]; then
@@ -49,16 +51,18 @@ jobs:
           if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
             if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
               echo "should_release=true" >> "$GITHUB_OUTPUT"
+              echo "create_tag=false" >> "$GITHUB_OUTPUT"
+              echo "build_ref=refs/tags/${TAG}" >> "$GITHUB_OUTPUT"
             else
               echo "Tag ${TAG} already exists on origin — skipping release."
               echo "should_release=false" >> "$GITHUB_OUTPUT"
+              echo "create_tag=false" >> "$GITHUB_OUTPUT"
+              echo "build_ref=${{ github.sha }}" >> "$GITHUB_OUTPUT"
             fi
           else
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git tag -a "${TAG}" -m "Release ${TAG}"
-            git push origin "${TAG}"
             echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "create_tag=true" >> "$GITHUB_OUTPUT"
+            echo "build_ref=${{ github.sha }}" >> "$GITHUB_OUTPUT"
           fi
 
   build:
@@ -102,7 +106,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.prepare.outputs.tag }}
+          ref: ${{ needs.prepare.outputs.build_ref }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -138,7 +142,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          ref: ${{ needs.prepare.outputs.tag }}
+          ref: ${{ needs.prepare.outputs.build_ref }}
+      - name: Create and push tag after all builds succeed
+        if: needs.prepare.outputs.create_tag == 'true'
+        run: |
+          TAG="${{ needs.prepare.outputs.tag }}"
+          if ! git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "${TAG}" -m "Release ${TAG}"
+            git push origin "${TAG}"
+          fi
       - name: Extract structured release notes from CHANGELOG.md
         run: |
           python3 scripts/release-helper.py notes "${{ needs.prepare.outputs.version }}" > /tmp/release-notes.md
