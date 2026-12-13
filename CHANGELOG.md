@@ -1,3 +1,11 @@
+## [0.1.8] (2026-12-13)
+
+### 🚀 Features
+
+* **cli (`ek ls` recursive & sorting):** split `src/cli_ls.rs` and add `-R` (recursive, automatically skipping heavy directories in `DEFAULT_PATTERNS` like `.git`, `node_modules`, `target`), `--sort name|lines|size|mtime`, and `-r` reverse sorting with compact `(lines, size)` / timestamp metadata and binary/privacy line-count guards
+* **cli (`ek sort` subcommand):** add `src/cli_sort.rs` supporting `[file...]` or `stdin`, `-u` unique, `-n` numeric, `-h` human-numeric (`K/M/G/T/P`), `-r` reverse, `-i`/`-f` case-insensitive, `-k <col>` / `-t <sep>` key sorting, `-s`/`-e` slicing, privacy guards, inline byte-cap + tee, and atomic in-place `-w`/`--write` with 1-line receipts and zero-token user diffs
+* **hooks (`fs_router`):** advertise `ek ls -R --sort` and `ek sort` in `SessionStart` cheatsheet and periodic `PreInvocation` reminders
+
 ## [0.1.7] (2026-12-13)
 
 ### 🚀 Features
