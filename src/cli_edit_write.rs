@@ -1,6 +1,6 @@
 use crate::cli_output::{check_cli_privacy, record_cli_metric};
 use crate::cli_patch::validate_syntax;
-use crate::cli_diff::{claude_header, claude_stat, render_all_lines, render_hunk, DOT_GREEN, PLUS_FG};
+use crate::cli_diff::{claude_header, claude_stat, render_hunk, DOT_GREEN, PLUS_FG};
 use crate::cli_style::{badge, consume_display_flag, fmt_bytes, fmt_path, paint, sep_dot, tip_line, use_color, use_diff, B_CYAN, BOLD, CYAN, DIM, GREEN, RED};
 use crate::fs_paths::has_binary_ext;
 use crate::privacy;
@@ -40,20 +40,15 @@ pub fn run_cli_write(args: &[String]) -> i32 {
     if let Err(e) = fs::write(fpath, &content) { eprintln!("error: write {fpath}: {e}"); return 1; }
     let n_lines = content.lines().count();
     let sz = fmt_bytes(content.len());
+    // never echo written content back: the caller just authored it; humans read diffs via the user_diff queue (`ek diff`)
     let mut receipt = if let Some(ref prev) = existed {
         let sum = format!("Overwrote {existed_lines} -> {n_lines} lines ({sz})");
         user_diff::record_edit_diff("Write", fpath, &sum, prev, &content);
-        let mut r = claude_header(DOT_GREEN, "Write", fpath, &sum);
-        let h = render_hunk(prev, &content, 24);
-        if !h.is_empty() { r.push('\n'); r.push_str(&h); }
-        r
+        claude_header(DOT_GREEN, "Write", fpath, &sum)
     } else {
         user_diff::record_new_file_diff(fpath, &format!("Wrote {n_lines} line{} (+{n_lines}, {sz})", if n_lines == 1 { "" } else { "s" }), &content);
         let sum = format!("Wrote {} line{} ({}{}{sz})", paint(BOLD, &n_lines.to_string()), if n_lines == 1 { "" } else { "s" }, paint(PLUS_FG, &format!("+{n_lines}")), sep_dot());
-        let mut r = claude_header(DOT_GREEN, "Write", fpath, &sum);
-        let prev_blk = render_all_lines(&content, '+', 12);
-        if !prev_blk.is_empty() { r.push('\n'); r.push_str(&prev_blk); }
-        r
+        claude_header(DOT_GREEN, "Write", fpath, &sum)
     };
     if existed_lines >= 15 {
         receipt.push_str(&format!("\n{}", tip_line(&format!("overwrote {existed_lines}L file - prefer `ek patch` for targeted edits"))));

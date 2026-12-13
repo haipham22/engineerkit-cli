@@ -1,3 +1,9 @@
+## [0.1.9] (2026-12-13)
+
+### 🚀 Features
+
+* **cli (`ek write` zero-content receipts):** stop echoing written content back to the caller even under `--diff`/`EK_DIFF` (hunk/listing removal) — the model just authored the bytes it wrote, and human-readable diffs already live in the zero-token `user_diff` queue (`ek diff`); receipts are now a single header line (`Write(path): Overwrote N -> M lines (size)`), cutting write tool-result tokens by ~95-99% for diff-enabled sessions
+
 ## [0.1.8] (2026-12-13)
 
 ### 🚀 Features
