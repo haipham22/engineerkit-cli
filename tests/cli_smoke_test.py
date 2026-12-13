@@ -91,9 +91,9 @@ def main():
         rc, out, _ = ek(["edit", src_rs, "--old", "a + b", "--new", "a + b + 0", "--old", "a * b", "--new", "a * b * 1"])
         assert rc == 0 and "\x1b[" not in out and out.isascii() and "Update(" in out and "a + b + 0" not in out, out
         rc, out_diff, _ = ek(["edit", src_rs, "--old", "a + b + 0", "--new", "a + b + 1", "--diff"])
-        assert rc == 0 and "\x1b[" not in out_diff and "a + b + 1" in out_diff, out_diff
+        assert rc == 0 and "\x1b[" not in out_diff and "Update(" in out_diff and "a + b + 1" not in out_diff, out_diff
         rc, out_rgb, _ = ek(["edit", src_rs, "--old", "a + b + 1", "--new", "a + b + 0", "--diff", "--color"])
-        assert rc == 0 and "\x1b[48;2;" in out_rgb and "a + b + 0" in plain(out_rgb), out_rgb
+        assert rc == 0 and "\x1b[38;2;" in out_rgb and "a + b + 0" not in plain(out_rgb), out_rgb
         rc, out_nodiff, _ = ek(["edit", src_rs, "--old", "a + b + 0", "--new", "a + b + 2", "--no-diff"], extra_env={"EK_DIFF": "1", "EK_COLOR": "1"})
         assert rc == 0 and "\x1b[" in out_nodiff and "a + b + 2" not in plain(out_nodiff), out_nodiff
 

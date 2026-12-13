@@ -1,4 +1,4 @@
-use crate::cli_diff::{claude_header, render_hunk, DOT_GREEN};
+use crate::cli_diff::{claude_header, DOT_GREEN};
 use crate::cli_output::{check_cli_privacy, condense_output, record_cli_metric, DEFAULT_MAX_OUT, TARGETED_MAX_OUT};
 use crate::cli_style::{consume_display_flag, paint, sep_dot, GREEN, RED};
 use crate::user_diff;
@@ -168,8 +168,7 @@ pub fn run_cli_sort(args: &[String]) -> i32 {
             let plain_sum = if dropped > 0 { format!("Sorted {} lines (removed {dropped} duplicate{})", sorted.len(), if dropped == 1 { "" } else { "s" }) } else { format!("Sorted {} lines", sorted.len()) };
             user_diff::record_edit_diff("Update", fpath, &plain_sum, &orig, &updated);
             let sum = if dropped > 0 { format!("Sorted {} lines ({}{})", paint(GREEN, &sorted.len().to_string()), sep_dot(), paint(RED, &format!("-{dropped} dup"))) } else { format!("Sorted {} lines", paint(GREEN, &sorted.len().to_string())) };
-            let mut r = claude_header(DOT_GREEN, "Update", fpath, &sum);
-            let h = render_hunk(&orig, &updated, 24); if !h.is_empty() { r.push('\n'); r.push_str(&h); }
+            let r = claude_header(DOT_GREEN, "Update", fpath, &sum);
             receipts.push(r);
             record_cli_metric("sort_write", orig.len(), receipts.last().map(|s| s.len()).unwrap_or(0), t0.elapsed().as_secs_f64() * 1000.0, false, Some(orig_lines.len()));
         }

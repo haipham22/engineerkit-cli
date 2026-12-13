@@ -1,6 +1,6 @@
 use crate::cli_output::{check_cli_privacy, record_cli_metric};
 use crate::cli_patch::validate_syntax;
-use crate::cli_diff::{claude_header, claude_stat, render_hunk, DOT_GREEN, PLUS_FG};
+use crate::cli_diff::{claude_header, claude_stat, DOT_GREEN, PLUS_FG};
 use crate::cli_style::{badge, consume_display_flag, fmt_bytes, fmt_path, paint, sep_dot, tip_line, use_color, use_diff, B_CYAN, BOLD, CYAN, DIM, GREEN, RED};
 use crate::fs_paths::has_binary_ext;
 use crate::privacy;
@@ -109,8 +109,6 @@ pub fn run_cli_edit(args: &[String]) -> i32 {
     let mut receipt = claude_header(DOT_GREEN, "Update", fpath, &claude_stat(added, removed));
     if let Some(ref before) = orig_content {
         user_diff::record_edit_diff("Update", fpath, &user_diff::plain_stat(added, removed), before, &content);
-        let hunk = render_hunk(before, &content, 24);
-        if !hunk.is_empty() { receipt.push('\n'); receipt.push_str(&hunk); }
     }
     if fpath.to_lowercase().ends_with(".json") {
         receipt.push_str(&format!("\n{}", tip_line("prefer `ek patch-json <file> --set k=v` for JSON edits")));

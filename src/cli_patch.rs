@@ -1,4 +1,4 @@
-use crate::cli_diff::{claude_header, claude_stat, render_hunk, DOT_GREEN};
+use crate::cli_diff::{claude_header, claude_stat, DOT_GREEN};
 use crate::cli_output::{check_cli_privacy, record_cli_metric};
 use crate::cli_style::{consume_display_flag, paint, sep_dot, DIM, GREEN, RED};
 use crate::user_diff;
@@ -114,9 +114,7 @@ pub fn run_cli_patch(args: &[String]) -> i32 {
     let plain_sum = if syn == "ok" { user_diff::plain_stat(added_l, input_lines) } else { format!("{} (syntax:{syn})", user_diff::plain_stat(added_l, input_lines)) };
     user_diff::record_edit_diff("Update", fpath, &plain_sum, &orig, &updated);
     let sum = if syn == "ok" { claude_stat(added_l, input_lines) } else { format!("{} {}", claude_stat(added_l, input_lines), paint(DIM, &format!("(syntax:{syn})"))) };
-    let mut receipt = claude_header(DOT_GREEN, "Update", fpath, &sum);
-    let hunk = render_hunk(&orig, &updated, 24);
-    if !hunk.is_empty() { receipt.push('\n'); receipt.push_str(&hunk); }
+    let receipt = claude_header(DOT_GREEN, "Update", fpath, &sum);
     record_cli_metric("patch_anchor", orig.len(), receipt.len(), t0.elapsed().as_secs_f64() * 1000.0, false, Some(input_lines));
     println!("{receipt}");
     0
@@ -189,8 +187,6 @@ pub fn run_cli_patch_json(args: &[String]) -> i32 {
     let sum = format!("updated {}{}deleted {}", paint(GREEN, &updated_n.to_string()), sep_dot(), paint(RED, &removed_n.to_string()));
     let mut receipt = claude_header(DOT_GREEN, "Update", fpath, &sum);
     for p in preview.iter().take(5) { receipt.push('\n'); receipt.push_str(p); }
-    let hunk = render_hunk(&orig, &rendered, 16);
-    if !hunk.is_empty() { receipt.push('\n'); receipt.push_str(&hunk); }
     record_cli_metric("patch_json", orig.len(), receipt.len(), t0.elapsed().as_secs_f64() * 1000.0, false, None);
     println!("{receipt}");
     0

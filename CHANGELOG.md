@@ -1,3 +1,9 @@
+## [0.1.10] (2026-12-13)
+
+### 🚀 Features
+
+* **cli (zero-content receipts everywhere):** extend the `ek write` receipt treatment to `ek edit`, `ek patch` (anchor), `ek patch-json`, and `ek sort -w` — never echo applied content/diff hunks to stdout even under `--diff`/`EK_DIFF`, mirroring Claude Code's own Edit/Write harness (tool result carries only a 1-line summary; humans read diffs through the zero-token `user_diff` side-channel / `ek diff`); removed now-dead `render_hunk` + `CTX_LINES` from `cli_diff.rs` (`render_all_lines` kept for `ek rm` receipts)
+
 ## [0.1.9] (2026-12-13)
 
 ### 🚀 Features

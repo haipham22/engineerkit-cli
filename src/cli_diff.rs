@@ -18,7 +18,6 @@ pub const DOT_GREEN: &str = "\x1b[38;2;152;195;121m";
 pub const DOT_RED: &str = "\x1b[38;2;224;108;117m";
 
 const ROW_COLS: usize = 108;
-const CTX_LINES: usize = 3;
 
 pub fn clean_rel_path(raw: &str) -> String {
     let p = Path::new(raw);
@@ -123,60 +122,6 @@ pub(crate) fn lcs_ops<'a>(rem: &[&'a str], add: &[&'a str], base_old: usize, bas
     ops
 }
 
-pub fn render_hunk(before: &str, after: &str, max_changed: usize) -> String {
-    if !use_diff() { return String::new(); }
-    let (old_l, new_l): (Vec<&str>, Vec<&str>) = (before.lines().collect(), after.lines().collect());
-    let mut pre = 0usize;
-    while pre < old_l.len() && pre < new_l.len() && old_l[pre] == new_l[pre] { pre += 1; }
-    let mut suf = 0usize;
-    while old_l.len().saturating_sub(suf) > pre && new_l.len().saturating_sub(suf) > pre && old_l[old_l.len() - 1 - suf] == new_l[new_l.len() - 1 - suf] { suf += 1; }
-    let rem = &old_l[pre..old_l.len().saturating_sub(suf)];
-    let add = &new_l[pre..new_l.len().saturating_sub(suf)];
-    if rem.is_empty() && add.is_empty() { return String::new(); }
-    let mut rows = Vec::new();
-    for k in pre.saturating_sub(CTX_LINES)..pre {
-        rows.push(fmt_diff_row(k + 1, ' ', old_l[k], None));
-    }
-    if rem.len().saturating_mul(add.len()) <= 62_500 {
-        let ops = lcs_ops(rem, add, pre, pre);
-        let (mut idx, mut shown, mut in_gap) = (0usize, 0usize, false);
-        while idx < ops.len() {
-            let (sgn, ln, txt) = ops[idx];
-            if sgn == ' ' {
-                let near = (idx.saturating_sub(CTX_LINES)..=(idx + CTX_LINES).min(ops.len() - 1)).any(|p| ops[p].0 != ' ');
-                if near && shown < max_changed {
-                    rows.push(fmt_diff_row(ln, ' ', txt, None));
-                    in_gap = false;
-                } else if !in_gap && shown > 0 && shown < max_changed {
-                    rows.push(if use_color() { paint(DIM, "     ⋮") } else { "     ...".to_string() });
-                    in_gap = true;
-                }
-                idx += 1;
-            } else if sgn == '-' && idx + 1 < ops.len() && ops[idx + 1].0 == '+' && shown < max_changed {
-                let (_, nln, ntxt) = ops[idx + 1];
-                rows.push(fmt_diff_row(ln, '-', txt, Some(ntxt)));
-                rows.push(fmt_diff_row(nln, '+', ntxt, Some(txt)));
-                shown += 2; idx += 2; in_gap = false;
-            } else {
-                if shown < max_changed { rows.push(fmt_diff_row(ln, sgn, txt, None)); }
-                shown += 1; idx += 1; in_gap = false;
-            }
-        }
-        if shown > max_changed { rows.push(paint(DIM, &format!("       ... ({} more changed lines)", shown - max_changed))); }
-    } else {
-        let half = (max_changed / 2).max(1);
-        for (i, &l) in rem.iter().take(half).enumerate() { rows.push(fmt_diff_row(pre + i + 1, '-', l, None)); }
-        if rem.len() > half { rows.push(paint(DIM, &format!("       ... ({} more removed)", rem.len() - half))); }
-        for (i, &l) in add.iter().take(half).enumerate() { rows.push(fmt_diff_row(pre + i + 1, '+', l, None)); }
-        if add.len() > half { rows.push(paint(DIM, &format!("       ... ({} more added)", add.len() - half))); }
-    }
-    let end_old = old_l.len().saturating_sub(suf);
-    let end_new = new_l.len().saturating_sub(suf);
-    for off in 0..CTX_LINES.min(old_l.len().saturating_sub(end_old)) {
-        rows.push(fmt_diff_row(end_new + off + 1, ' ', old_l[end_old + off], None));
-    }
-    rows.join("\n")
-}
 
 pub fn render_all_lines(content: &str, sign: char, max_lines: usize) -> String {
     if !use_diff() { return String::new(); }
