@@ -1,3 +1,10 @@
+## [0.1.7] (2026-12-13)
+
+### 🚀 Features
+
+* **cli (`ek read` tail slices & UTF-8 byte caps):** support inline `file:-N` (last N lines), `file:N-` (line N to EOF), and `-t`/`--tail N` (including multi-file per-file tail batches like `ek read PRD.md:-3 DECISIONS.md:-6`), plus lower inline output caps to `5,500`/`7,600` UTF-8 bytes so wide Markdown tables never spill to external tool-output files
+* **hooks (`fs_router`, `shell_read`, `dev_rules`, `user_diff`):** format CLI redirect hints strictly relative to `cwd` (or full absolute path outside `cwd`), translate chained `tail -n` shell pipelines directly to `ek read <file>:-<N>`, inject a compact `ek` reminder on periodic `PreInvocation` turns to prevent long-context drift, and fall back to `~/.cache/ek-file-metrics` when `TMPDIR` is an ephemeral `/tmp/oacp-*` sandbox
+
 ## [0.1.6] (2026-12-13)
 
 ### 🚀 Features
