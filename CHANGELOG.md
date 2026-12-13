@@ -1,3 +1,9 @@
+## [0.1.6] (2026-12-13)
+
+### 🚀 Features
+
+* **hooks (`user_diff.rs`, `ek hooks post-invocation`):** emit zero-model-token side-channel unified diffs on `ek write`, `ek edit`, `ek patch`, `ek patch-json`, `ek replace`, and `ek rm` while keeping stdout as a compact 1-line receipt — flushed to Antigravity UI via `PostInvocation` (plus `PreInvocation` safety net) as `injectSteps` with `systemMessage: ""` + `metadata.user_markdown` (4-backtick safe for Markdown files) and to Claude Code via `PostToolUse` `systemMessage` (opt-out via `EK_NO_USER_DIFF=1` or `.ek.json` `hooks."user-diff": false`, skipped on standalone terminals and explicit `--diff`)
+
 ## [0.1.5] (2026-12-12)
 
 ### 🚀 Features
