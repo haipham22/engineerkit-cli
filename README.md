@@ -6,26 +6,26 @@
 
 Fast, zero-daemon native Rust CLI for token-efficient file CRUD and 1-spawn lifecycle hooks in AI coding agents (**Claude Code** & **Google Antigravity**).
 
-- **Sub-millisecond file CRUD** (`0.5 ms` p50 internal `exec_ms`, `54.0 ms` end-to-end) with inline-safe tee condensing, symbol outline, `:start-end` slices, archive reading (`.zip`/`.whl`/`.jar`), atomic syntax validation, compact plain-text receipts by default, and opt-in ANSI/RGB mini-diffs (`--diff`, `--color`).
-- **1-spawn unified lifecycle hooks** (`ek hooks session-start | pre-invocation | user-prompt | pre-tool | post-tool`) covering privacy guards, scout context guards, write-integrity checks, and file-tool routing in `3.5–11 ms`.
+- **Sub-millisecond file CRUD** (`0.6 ms` p50 internal `exec_ms`, `50.9 ms` end-to-end) with inline-safe tee condensing, symbol outline, `:start-end` slices, archive reading (`.zip`/`.whl`/`.jar`), atomic syntax validation, pure ASCII 1-line receipts by default, opt-in ANSI/RGB mini-diffs (`--diff`, `--color`), and **zero-model-token inline user diffs** via side-channel hooks.
+- **1-spawn unified lifecycle hooks** (`ek hooks session-start | pre-invocation | user-prompt | pre-tool | post-tool | post-invocation`) covering privacy guards, scout context guards, write-integrity checks, file-tool routing, and zero-token user diff flushing in `3.5–11 ms`.
 - **Zero-bloat & privacy-first**: 9 pure-Rust crates (`regex` + `serde_json`), static musl Linux / native macOS / native Windows binaries, and **default-off** telemetry (`SENTRY_DSN` is opt-in only).
 
 ## Benchmarks
 
-Measured across **4,200+ live agent tool calls** in production sessions on Apple Silicon (`darwin-arm64`):
+Measured across **4,800+ live agent tool calls** (last 7 days) in production sessions on Apple Silicon (`darwin-arm64`):
 
 ### 1. File I/O Latency & Token Efficiency
 
-| Channel | Calls | p50 / p95 Latency | Avg Output (~Tokens) | Context Saved | Read/Edit Ratio | Error Rate |
+| Channel | Calls (R/U/W) | p50 / p95 Latency | Read Gen+Res | Read Saved | UpdCostEq | Error Rate |
 |---|---:|---:|---:|---:|---:|---:|
-| Antigravity (Built-in tools) | 467 | `175.6 / 4000.0 ms` | 3,413 chars (~853t) | baseline | 2.24 | 0.0% |
-| Claude Code (Built-in tools) | 1,787 | `118.0 / 299.0 ms` | 988 chars (~247t) | baseline | 0.36 | 6.2% |
-| Stdio File MCP Hub (Python) | 1,570 | `100.2 / 196.4 ms` | 2,446 chars (~612t) | 81.3% | 2.04 | 5.3% |
-| **`ek` CLI (End-to-end w/ hooks)** | **411** | **`54.0 / 83.6 ms`** | **2,016 chars (~504t)** | **97.2%** | **1.07** | **0.0%** |
-| **`ek` CLI (Internal Rust `exec_ms`)** | **411** | **`0.5 / 15.4 ms`** | **2,016 chars (~504t)** | **97.2%** | **1.07** | **0.0%** |
+| Antigravity (Built-in tools) | 825 (517/171/137) | `140.8 / 6000.0 ms` | `30+1262t` | baseline | `2749t` | 0.0% |
+| Claude Code (Built-in tools) | 631 (212/340/79) | `122.0 / 347.0 ms` | `29+1048t` | baseline | `1414t` | 7.4% |
+| Stdio File MCP Hub (Python) | 1,570 (1053/393/124) | `100.2 / 196.4 ms` | `61+902t` | 79.4% | `2582t` | 5.3% |
+| **`ek` CLI (End-to-end w/ hooks)** | **1,802 (1008/578/216)** | **`50.9 / 205.4 ms`** | **`19+946t`** | **99.8%** | **`1620t`** | **0.0%** |
+| **`ek` CLI (Internal Rust `exec_ms`)** | **1,802 (1008/578/216)** | **`0.6 / 14.7 ms`** | **`19+946t`** | **99.8%** | **`1620t`** | **0.0%** |
 
-- **3.2× faster** end-to-end than Antigravity built-in file tools, **2.2× faster** than Claude Code built-in tools, and **1.9× faster** than a persistent stdio MCP daemon (with zero background daemon RAM).
-- **97.2% raw character reduction** via `:start-end` slices, `--outline` symbol extraction, and automatic SHA-1 tee condensing (`6,000–9,000` char inline budget with omitted-symbol gap maps).
+- **2.8× faster** end-to-end than Antigravity built-in file tools, **2.4× faster** than Claude Code built-in tools, and **2.0× faster** than a persistent stdio MCP daemon (with zero background daemon RAM).
+- **99.8% raw read character reduction** via `:start-end` slices, `--outline` symbol extraction, and automatic SHA-1 tee condensing (`6,000–9,000` char inline budget with omitted-symbol gap maps), plus **41% lower update cost equivalent** vs Antigravity built-in (`1620t` vs `2749t`).
 
 ### 2. Per-Command Internal Rust Execution (`exec_ms`)
 
@@ -95,6 +95,7 @@ ek hooks pre-invocation
 ek hooks user-prompt
 ek hooks pre-tool
 ek hooks post-tool
+ek hooks post-invocation
 ek doctor
 ```
 
@@ -104,6 +105,8 @@ ek doctor
 |---|---|---|
 | `EK_COLOR` / `NO_COLOR` | off (`0`) | Set `EK_COLOR=1` (or pass `--color`) to enable ANSI/RGB color palette; `--no-color` / `NO_COLOR=1` forces plain text |
 | `EK_DIFF` | off (`0`) | Set `EK_DIFF=1` (or pass `--diff`) to include inline diff hunks on `write`/`edit`/`patch`/`patch-json`/`rm`; `--no-diff` forces compact receipts |
+| `EK_NO_USER_DIFF` | off (`0`) | Set `EK_NO_USER_DIFF=1` (or `.ek.json` `hooks."user-diff": false`) to disable side-channel user diffs (`PostInvocation` `metadata.user_markdown` on Antigravity, `PostToolUse` `systemMessage` on Claude Code) |
+| `EK_DIFF_QUEUE_DIR` | OS temp dir | Optional directory for session-scoped `ek-udiff-<session>.jsonl` side-channel diff queues |
 | `SENTRY_DSN` | unset (off) | Optional Sentry DSN for opt-in crash reporting |
 | `EK_NO_TELEMETRY` / `DO_NOT_TRACK` | unset | Force-disable crash reporting even when `SENTRY_DSN` is set |
 | `EK_FILE_METRICS_DIR` | `~/.cache/ek-file-metrics` | Local JSONL metrics directory |
