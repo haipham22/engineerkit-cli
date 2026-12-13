@@ -6,7 +6,7 @@
 
 Fast, zero-daemon native Rust CLI for token-efficient file CRUD and 1-spawn lifecycle hooks in AI coding agents (**Claude Code** & **Google Antigravity**).
 
-- **Sub-millisecond file CRUD** (`0.6 ms` p50 internal `exec_ms`, `50.9 ms` end-to-end) with inline-safe tee condensing, symbol outline, `:start-end` slices, archive reading (`.zip`/`.whl`/`.jar`), atomic syntax validation, pure ASCII 1-line receipts by default, opt-in ANSI/RGB mini-diffs (`--diff`, `--color`), and **zero-model-token inline user diffs** via side-channel hooks.
+- **Sub-millisecond file CRUD** (`0.6 ms` p50 internal `exec_ms`, `50.9 ms` end-to-end) with inline-safe UTF-8 byte tee condensing (`5,500–7,600` bytes), recursive/sorted `ek ls -R --sort`, atomic in-place `ek sort -w`, symbol outline, `:start-end` / `:-N` tail slices, archive reading (`.zip`/`.whl`/`.jar`), atomic syntax validation, pure ASCII 1-line receipts by default, opt-in ANSI/RGB mini-diffs (`--diff`, `--color`), and **zero-model-token inline user diffs** via side-channel hooks.
 - **1-spawn unified lifecycle hooks** (`ek hooks session-start | pre-invocation | user-prompt | pre-tool | post-tool | post-invocation`) covering privacy guards, scout context guards, write-integrity checks, file-tool routing, and zero-token user diff flushing in `3.5–11 ms`.
 - **Zero-bloat & privacy-first**: 9 pure-Rust crates (`regex` + `serde_json`), static musl Linux / native macOS / native Windows binaries, and **default-off** telemetry (`SENTRY_DSN` is opt-in only).
 
@@ -25,13 +25,13 @@ Measured across **4,800+ live agent tool calls** (last 7 days) in production ses
 | **`ek` CLI (Internal Rust `exec_ms`)** | **1,802 (1008/578/216)** | **`0.6 / 14.7 ms`** | **`19+946t`** | **99.8%** | **`1620t`** | **0.0%** |
 
 - **2.8× faster** end-to-end than Antigravity built-in file tools, **2.4× faster** than Claude Code built-in tools, and **2.0× faster** than a persistent stdio MCP daemon (with zero background daemon RAM).
-- **99.8% raw read character reduction** via `:start-end` slices, `--outline` symbol extraction, and automatic SHA-1 tee condensing (`6,000–9,000` char inline budget with omitted-symbol gap maps), plus **41% lower update cost equivalent** vs Antigravity built-in (`1620t` vs `2749t`).
+- **99.8% raw read character reduction** via `:start-end` / `:-N` tail slices, `--outline` symbol extraction, and automatic SHA-1 tee condensing (`5,500–7,600` UTF-8 byte inline budget with omitted-symbol gap maps), plus **41% lower update cost equivalent** vs Antigravity built-in (`1620t` vs `2749t`).
 
 ### 2. Per-Command Internal Rust Execution (`exec_ms`)
 
 | Command | p50 | p95 | Notes |
 |---|---:|---:|---|
-| `ek ls` | `0.36 ms` | `0.68 ms` | Sorted `[DIR]` / `[FILE]` listing + regex filter |
+| `ek ls` | `0.36 ms` | `0.68 ms` | Recursive `-R` (skips heavy dirs) + `--sort name\|lines\|size\|mtime` `-r` + regex filter |
 | `ek rm` | `0.40 ms` | `0.40 ms` | Protected-root & `.env` privacy guard + line/byte receipt |
 | `ek read` (single file / slice / outline) | `0.41 ms` | `0.95 ms` | Gutter formatting + symbol outline + tee condensing |
 | `ek patch-json` | `0.43 ms` | `0.92 ms` | Dotted-key JSON mutation + key diff preview |
@@ -74,9 +74,10 @@ cargo install --git https://github.com/haipham22/engineerkit-cli
 ## File CRUD Commands
 
 ```sh
-ek ls [dir] [-g '<regex>'] [-s 1 -e 50]
+ek ls [dir] [-R] [--sort name|lines|size|mtime] [-r] [-g '<regex>'] [-s 1 -e 50]
 ek grep '<pattern>' [dir_or_files...] [-g '*.rs'] [-C 2] [-l] [-F] [-i]
 ek read <file[:start-end|:-N|:N-]...> [--outline] [-t|--tail N] [-g '<pat>' -C 2] [--json-path a.b] [--entry inner/path]
+ek sort [file...] [-u] [-n] [-h] [-r] [-i] [-k <col>] [-t <sep>] [-w|--write] [-s 1 -e 50]
 ek write <file> [--text '...']            # or pass content via stdin / heredoc
 ek edit <file> --old '...' --new '...' [--old '...' --new '...']
 ek patch <file> --near 42 --start 'fn foo(' --end '}' <<'EOF'
@@ -104,7 +105,7 @@ ek doctor
 | Variable | Default | Description |
 |---|---|---|
 | `EK_COLOR` / `NO_COLOR` | off (`0`) | Set `EK_COLOR=1` (or pass `--color`) to enable ANSI/RGB color palette; `--no-color` / `NO_COLOR=1` forces plain text |
-| `EK_DIFF` | off (`0`) | Set `EK_DIFF=1` (or pass `--diff`) to include inline diff hunks on `write`/`edit`/`patch`/`patch-json`/`rm`; `--no-diff` forces compact receipts |
+| `EK_DIFF` | off (`0`) | Set `EK_DIFF=1` (or pass `--diff`) to include inline diff hunks on `write`/`edit`/`patch`/`patch-json`/`sort -w`/`rm`; `--no-diff` forces compact receipts |
 | `EK_NO_USER_DIFF` | off (`0`) | Set `EK_NO_USER_DIFF=1` (or `.ek.json` `hooks."user-diff": false`) to disable side-channel user diffs (`PostInvocation` `metadata.user_markdown` on Antigravity, `PostToolUse` `systemMessage` on Claude Code) |
 | `EK_DIFF_QUEUE_DIR` | OS temp dir | Optional directory for session-scoped `ek-udiff-<session>.jsonl` side-channel diff queues |
 | `SENTRY_DSN` | unset (off) | Optional Sentry DSN for opt-in crash reporting |
