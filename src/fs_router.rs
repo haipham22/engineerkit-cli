@@ -5,7 +5,7 @@ use crate::fs_bypass::{
     strip_native_prefix,
 };
 use crate::fs_paths::{
-    discover_filesystem_roots, is_archive_path, is_under, realpath_soft, short_fs_path, BINARY_EXTS,
+    cli_display_path, discover_filesystem_roots, is_archive_path, is_under, realpath_soft, short_fs_path, BINARY_EXTS,
 };
 use crate::metrics_tap;
 use crate::shell_read::detect_shell_fs_read;
@@ -35,11 +35,11 @@ fn session_cheatsheet(roots: &[PathBuf], cwd: &Path, cli_mode: bool) -> String {
     if cli_mode {
         return format!(
             "## Fast File CLI Routing (`ek` — native Rust CLI, inline-safe, zero MCP overhead)\n\
-             For text/code files under `{joined}`, run `ek` CLI subcommands via `run_command` (pass workspace-relative paths like `src/app.py`):\n\
-             - **List directory**: `ek ls .` (supports `-g '<regex>'`, `-s 1 -e 50`; prefer over raw `ls`)\n\
-             - **Search content**: `ek grep 'foo|bar' . -g '*.py' -C 1` (or `-l` files-only, `-F` fixed, `-i`; prefer over raw `grep`/`rg`)\n\
-             - **Read / Orient / Slice / Batch / Archive**: `ek read src/app.py --outline`, `ek read src/app.py:40-200`, `ek read src/app.py -g 'pat' -C 2`, `ek read a.py b.py`, `ek read pkg.json --json-path scripts.test`, or `ek read archive.zip --entry path`\n\
-             - **Inline-safe caps**: outputs auto-condense at 6,000–9,000 chars with omitted symbol index + `/tmp/ek-mcp-tee/<hash>.txt` tee\n\
+             For text/code files under `{joined}`, ALWAYS run `ek` CLI subcommands via `run_command` (pass `cwd`-relative paths like `src/app.py`; NEVER use built-in `read_file`/`edit_file`/`write_file` or raw shell `cat`/`nl`/`head`/`tail`/`sed`/`grep`/`rg`/`ls`/`rm`):\n\
+             - **List directory**: `ek ls .` (supports `-g '<regex>'`, `-s 1 -e 50`; never raw `ls`)\n\
+             - **Search content**: `ek grep 'foo|bar' . -g '*.py' -C 1` (or `-l` files-only, `-F` fixed, `-i`; never raw `grep`/`rg`)\n\
+             - **Read / Orient / Slice / Tail / Batch / Archive**: `ek read src/app.py --outline`, `ek read src/app.py:40-200`, `ek read docs/PRD.md:-10` (or `--tail 10` for last N lines; never raw `cat`/`head`/`tail`/`sed`), `ek read src/app.py -g 'pat' -C 2`, `ek read a.md:-5 b.md:-8`, `ek read pkg.json --json-path scripts.test`, or `ek read archive.zip --entry path`\n\
+             - **Inline-safe caps**: outputs auto-condense at 5,500–7,600 bytes with omitted symbol index + `/tmp/ek-mcp-tee/<hash>.txt` tee\n\
              - **Block edit (>=8 lines — default)**: `ek patch src/app.py --near 42 --start 'def foo(' --end 'return bar' <<'EOF'\\n...new block...\\nEOF` (atomic syntax check + 1-line receipt)\n\
              - **JSON / multi-file edit**: `ek patch-json pkg.json --set 'a.b=1' --del 'x.y'`; `ek replace 'oldName' 'newName' src -g '*.ts'`\n\
              - **Small / multi-hunk edit (<=8 lines, repeatable) / New / Delete**: `ek edit src/app.py --old 'x = 1' --new 'x = 2' [--old 'y = 1' --new 'y = 2']`; `ek write src/new.py <<'EOF'\\n...\\nEOF`; `ek rm src/old.py`"
@@ -70,8 +70,7 @@ fn is_exempt(ev: &NormalizedEvent, target_path: &str, roots: &[PathBuf]) -> bool
 }
 
 fn redirect_reason(ev: &NormalizedEvent, target_path: &str, roots: &[PathBuf], cli_mode: bool) -> String {
-    let rel = short_fs_path(target_path, & [realpath_soft(&ev.cwd)]);
-    let short = if !rel.starts_with('/') { rel } else { short_fs_path(target_path, roots) };
+    let short = if cli_mode { cli_display_path(target_path, &ev.cwd) } else { short_fs_path(target_path, roots) };
     if cli_mode {
         if ev.tool_name == "Read" {
             if is_archive_path(target_path) {
@@ -83,7 +82,7 @@ fn redirect_reason(ev: &NormalizedEvent, target_path: &str, roots: &[PathBuf], c
                 let range = match (s, e) { (Some(a), Some(b)) => format!("{a}-{b}"), (Some(a), None) => format!("{a}-{}", a + 120), (None, Some(b)) => format!("1-{b}"), _ => String::new() };
                 return format!("File CLI Routing: run `ek read '{short}:{range}'` via `run_command`.");
             }
-            return format!("File CLI Routing: run `ek read '{short}' --outline` (or `ek read '{short}:1-120'`, `ek read '{short}' -g '<pat>'`) via `run_command`.");
+            return format!("File CLI Routing: run `ek read '{short}' --outline` (or `ek read '{short}:1-120'`, `ek read '{short}:-20'`, `ek read '{short}' -g '<pat>'`) via `run_command`.");
         }
         if matches!(ev.tool_name.as_str(), "Edit" | "MultiEdit") {
             if target_path.to_lowercase().ends_with(".json") {
@@ -125,6 +124,13 @@ fn redirect_reason(ev: &NormalizedEvent, target_path: &str, roots: &[PathBuf], c
 }
 
 pub enum FsRouteOutcome { Allow, OverwritePath(String), Block(String) }
+
+pub fn compact_cli_reminder(ev: &NormalizedEvent, cfg: &Value) -> Option<&'static str> {
+    if ev.runtime != Runtime::Antigravity || !adapter::is_hook_enabled(cfg, "ek-mcp-fs-router") || !is_cli_mode(cfg) || !session_is_pilot_ready(&ev.session_id) {
+        return None;
+    }
+    Some("Reminder (`ek` File CLI Routing): use `ek ls`, `ek grep`, `ek read <f>[:start-end|:-N|--outline]`, `ek edit`, `ek patch`, `ek patch-json`, `ek write`, `ek rm` via `run_command` — never built-in `read_file`/`edit_file`/`write_file` or raw `cat`/`head`/`tail`/`sed`/`grep`/`ls`.")
+}
 
 pub fn session_start_text(ev: &NormalizedEvent, cfg: &Value) -> Option<String> {
     if !adapter::is_hook_enabled(cfg, "ek-mcp-fs-router") { return None; }

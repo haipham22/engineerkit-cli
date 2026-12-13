@@ -117,8 +117,9 @@ pub fn parse_head_tail(cmd: &str, tokens: &[String], cwd: &Path, roots: &[PathBu
     }
     let mut opts = Map::new();
     if cmd == "head" { opts.insert("start_line".into(), 1.into()); opts.insert("end_line".into(), count.into()); }
-    else if from_start { opts.insert("start_line".into(), count.into()); }
-    if allow_stdin && files.is_empty() { return (cmd == "head" || from_start).then_some((Vec::new(), opts)); }
+    else if from_start { opts.insert("start_line".into(), count.into()); opts.insert("open_end".into(), true.into()); }
+    else { opts.insert("tail_lines".into(), count.into()); }
+    if allow_stdin && files.is_empty() { return Some((Vec::new(), opts)); }
     if files.len() != 1 { return None; }
     let real = resolve_in_roots(&files[0], cwd, roots)?;
     (!has_binary_ext(&real)).then(|| (vec![real], opts))

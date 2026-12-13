@@ -69,6 +69,12 @@ def main():
         assert rc == 0 and "pub fn add" in plain(out) and "pub fn mul" in plain(out), out
         rc, out, _ = ek(["read", f"{src_rs}:5-7"])
         assert rc == 0 and "pub fn mul" in plain(out) and "pub fn add" not in plain(out), out
+        rc, out_tail, _ = ek(["read", f"{src_rs}:-3"])
+        assert rc == 0 and "pub fn mul" in plain(out_tail) and "pub fn add" not in plain(out_tail), out_tail
+        rc, out_tflag, _ = ek(["read", src_rs, "--tail", "3"])
+        assert rc == 0 and "pub fn mul" in plain(out_tflag) and "pub fn add" not in plain(out_tflag), out_tflag
+        rc, out_open, _ = ek(["read", f"{src_rs}:5-"])
+        assert rc == 0 and "pub fn mul" in plain(out_open) and "pub fn add" not in plain(out_open), out_open
 
         zpath = os.path.join(tmp, "bundle.zip")
         with zipfile.ZipFile(zpath, "w") as zf:

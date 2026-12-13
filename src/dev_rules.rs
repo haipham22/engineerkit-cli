@@ -38,34 +38,21 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 }
 
 fn parse_iso_ms(s: &str) -> Option<f64> {
-    if s.len() < 19 {
-        return None;
-    }
-    let y: i64 = s.get(0..4)?.parse().ok()?;
-    let mo: i64 = s.get(5..7)?.parse().ok()?;
-    let d: i64 = s.get(8..10)?.parse().ok()?;
-    let h: i64 = s.get(11..13)?.parse().ok()?;
-    let mi: i64 = s.get(14..16)?.parse().ok()?;
-    let se: i64 = s.get(17..19)?.parse().ok()?;
-    let mut rest = &s[19..];
-    let mut frac_ms = 0.0;
+    if s.len() < 19 { return None; }
+    let (y, mo, d): (i64, i64, i64) = (s.get(0..4)?.parse().ok()?, s.get(5..7)?.parse().ok()?, s.get(8..10)?.parse().ok()?);
+    let (h, mi, se): (i64, i64, i64) = (s.get(11..13)?.parse().ok()?, s.get(14..16)?.parse().ok()?, s.get(17..19)?.parse().ok()?);
+    let (mut rest, mut frac_ms) = (&s[19..], 0.0);
     if let Some(r) = rest.strip_prefix('.') {
         let digits: String = r.chars().take_while(char::is_ascii_digit).collect();
         frac_ms = format!("0.{digits}").parse::<f64>().unwrap_or(0.0) * 1000.0;
         rest = &r[digits.len()..];
     }
-    let offset_sec: i64 = if rest.is_empty() || rest == "Z" || rest == "z" {
-        0
-    } else if (rest.starts_with('+') || rest.starts_with('-')) && rest.len() >= 5 {
+    let offset_sec: i64 = if (rest.starts_with('+') || rest.starts_with('-')) && rest.len() >= 5 {
         let sign = if rest.starts_with('-') { -1 } else { 1 };
-        let oh: i64 = rest.get(1..3)?.parse().ok()?;
-        let om: i64 = rest.get(4..6).or_else(|| rest.get(3..5))?.parse().ok()?;
+        let (oh, om): (i64, i64) = (rest.get(1..3)?.parse().ok()?, rest.get(4..6).or_else(|| rest.get(3..5))?.parse().ok()?);
         sign * (oh * 3600 + om * 60)
-    } else {
-        0
-    };
-    let epoch_sec = days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + se - offset_sec;
-    Some((epoch_sec as f64) * 1000.0 + frac_ms)
+    } else { 0 };
+    Some(((days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + se - offset_sec) as f64) * 1000.0 + frac_ms)
 }
 
 fn parse_ts(val: Option<&Value>) -> Option<f64> {
@@ -183,24 +170,20 @@ pub fn run_dev_rules_reminder(payload: &Value, t0: Instant) -> i32 {
 
 pub fn run_pre_invocation(payload: &Value, t0: Instant) -> i32 {
     let ev = adapter::normalize_event(payload);
-    if ev.runtime != Runtime::Antigravity {
-        return run_dev_rules_reminder(payload, t0);
-    }
+    if ev.runtime != Runtime::Antigravity { return run_dev_rules_reminder(payload, t0); }
     let cfg = adapter::load_config(&ev.cwd, ev.runtime);
     let mut parts = Vec::new();
     let rules_text = compute_dev_rules_text(payload, &ev, &cfg);
-    if !rules_text.is_empty() {
-        parts.push(rules_text);
+    let periodic_turn = ev.invocation_num.is_some_and(|n| n > 0 && n % 12 == 0);
+    if !rules_text.is_empty() { parts.push(rules_text); }
+    if !parts.is_empty() || periodic_turn {
+        if let Some(rem) = crate::fs_router::compact_cli_reminder(&ev, &cfg) { parts.push(rem.to_string()); }
     }
     parts.extend(notice_flush::flush_notices_vec(&ev));
     let mut steps = Vec::new();
     let joined = parts.join("\n\n");
-    if !joined.is_empty() {
-        steps.push(json!({"systemMessage": {"systemMessage": joined}}));
-    }
-    if let Some(md) = user_diff::flush_user_diffs(&ev, &cfg) {
-        steps.push(user_diff::user_markdown_step(&md));
-    }
+    if !joined.is_empty() { steps.push(json!({"systemMessage": {"systemMessage": joined}})); }
+    if let Some(md) = user_diff::flush_user_diffs(&ev, &cfg) { steps.push(user_diff::user_markdown_step(&md)); }
     audit::record_hook_event("pre-invocation", &ev, "PreInvocation", if steps.is_empty() { "noop" } else { "inject" }, None, t0);
     if steps.is_empty() { println!("{{}}"); } else { println!("{}", json!({"injectSteps": steps})); }
     0

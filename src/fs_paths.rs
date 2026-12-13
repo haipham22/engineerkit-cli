@@ -66,6 +66,12 @@ pub fn short_fs_path(path: &str, roots: &[PathBuf]) -> String {
     path.to_string()
 }
 
+pub fn cli_display_path(path: &str, cwd: &Path) -> String {
+    let real_cwd = realpath_soft(cwd);
+    let rel = short_fs_path(path, &[real_cwd]);
+    if !rel.starts_with("/") { rel } else { realpath_soft(Path::new(path)).to_string_lossy().into_owned() }
+}
+
 pub fn resolve_in_roots(raw: &str, cwd: &Path, roots: &[PathBuf]) -> Option<String> {
     if raw.is_empty() || raw == "-" || raw.contains(['*', '?', '[', ']']) {
         return None;

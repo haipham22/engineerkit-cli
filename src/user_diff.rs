@@ -38,7 +38,11 @@ fn fnv1a_hex(s: &str) -> String {
 }
 
 fn queue_path_for(key: &str) -> PathBuf {
-    let base = env::var("EK_DIFF_QUEUE_DIR").ok().filter(|s| !s.is_empty()).map(PathBuf::from).unwrap_or_else(env::temp_dir);
+    let base = env::var("EK_DIFF_QUEUE_DIR").ok().filter(|s| !s.is_empty()).map(PathBuf::from).unwrap_or_else(|| {
+        let td = env::temp_dir();
+        if td.to_string_lossy().contains("/oacp-") { audit::metrics_dir() } else { td }
+    });
+    let _ = fs::create_dir_all(&base);
     base.join(format!("ek-udiff-{}.jsonl", sanitize_key(key)))
 }
 

@@ -7,8 +7,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-pub const DEFAULT_MAX_OUT: usize = 6000;
-pub const TARGETED_MAX_OUT: usize = 9000;
+pub const DEFAULT_MAX_OUT: usize = 5500;
+pub const TARGETED_MAX_OUT: usize = 7600;
 pub const RAW_MAX_OUT: usize = 40000;
 
 fn outline_rx() -> &'static Regex {
@@ -60,15 +60,22 @@ pub fn extract_outline(raw: &str, label: &str) -> String {
     format!("{hdr} {p_disp}  (outline{sep}{} symbols in {} lines)\n{}", hits.len(), lines.len(), hits.join("\n"))
 }
 
+fn slice_utf8_bytes(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes { return s; }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) { end -= 1; }
+    &s[..end]
+}
+
 pub fn condense_output(raw: &str, max_chars: usize, full_file_lines: Option<&[&str]>) -> String {
     if raw.len() <= max_chars {
         return raw.to_string();
     }
     let lines: Vec<&str> = raw.lines().collect();
-    if lines.len() <= 8 {
+    if lines.len() <= 8 || lines[0].len() > max_chars {
         let tee = write_tee(raw).map(|p| format!(" | tee: {}", p.display())).unwrap_or_default();
-        let head: String = raw.chars().take(max_chars).collect();
-        return format!("{head}\n... [{} chars omitted{tee}]", raw.len().saturating_sub(head.len()));
+        let head = slice_utf8_bytes(raw, max_chars);
+        return format!("{head}\n... [{} bytes omitted{tee}]", raw.len().saturating_sub(head.len()));
     }
     let head_budget = (max_chars * 7) / 10;
     let tail_budget = max_chars.saturating_sub(head_budget);

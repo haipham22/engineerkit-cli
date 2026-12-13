@@ -133,6 +133,6 @@ pub fn parse_shell_rm_redirect(toks: &[String], cwd: &Path, roots: &[std::path::
     if rpaths.is_empty() { return None; }
     let mut ek_cmd = String::from("ek rm");
     if f_flg && r_flg { ek_cmd.push_str(" -rf"); } else if f_flg { ek_cmd.push_str(" -f"); } else if r_flg { ek_cmd.push_str(" -r"); }
-    for p in &rpaths { ek_cmd.push_str(&format!(" {}", crate::fs_paths::short_fs_path(p, roots))); }
+    for p in &rpaths { ek_cmd.push_str(&format!(" {}", crate::fs_paths::cli_display_path(p, cwd))); }
     Some((format!("File CLI Routing: avoid raw shell rm on workspace files — run `{ek_cmd}`."), rpaths))
 }
