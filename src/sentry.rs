@@ -112,7 +112,7 @@ pub fn report_error(
     let now_sec = (audit::now_ns() / 1_000_000_000) as f64;
     let mut tags = serde_json::Map::new();
     tags.insert("ek.component".into(), json!(component));
-    tags.insert("ek.runtime".into(), json!("rust-cli"));
+    tags.insert("ek.runtime".into(), json!(format!("rust-cli/{}", crate::adapter::detect_runtime(&Value::Null).as_str())));
     for (k, v) in extra_tags {
         if !v.is_empty() {
             tags.insert((*k).to_string(), json!(v));

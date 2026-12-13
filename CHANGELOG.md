@@ -1,3 +1,9 @@
+## [0.1.12] (2026-12-14)
+
+### 🚀 Features
+
+* **hooks (sentry runtime tag):** `report_error` events now carry `ek.runtime = rust-cli/<claude|antigravity>` (resolved via `adapter::detect_runtime` env heuristic — `CLAUDE_PLUGIN_ROOT` vs `PLUGIN_ROOT`-only), so Sentry dashboards can split ek CLI crash reports by calling agent runtime
+
 ## [0.1.11] (2026-12-13)
 
 ### 🚀 Features
