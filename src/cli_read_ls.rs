@@ -10,45 +10,6 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Instant;
 
-pub fn run_cli_ls(args: &[String]) -> i32 {
-    let t0 = Instant::now();
-    let (mut dir, mut grep_pat, mut s_line, mut e_line, mut i) = (".".to_string(), None::<String>, None::<usize>, None::<usize>, 0usize);
-    while i < args.len() {
-        match args[i].as_str() {
-            "-g" | "--grep" if i + 1 < args.len() => { grep_pat = Some(args[i + 1].clone()); i += 2; }
-            "-s" | "--start" | "--start-line" if i + 1 < args.len() => { s_line = args[i + 1].parse().ok(); i += 2; }
-            "-e" | "--end" | "--end-line" if i + 1 < args.len() => { e_line = args[i + 1].parse().ok(); i += 2; }
-            tok if consume_display_flag(tok) => { i += 1; }
-            "-h" | "--help" => { println!("Usage: ek ls [dir] [-g <pattern>] [-s <start>] [-e <end>]"); return 0; }
-            tok if !tok.starts_with('-') => { dir = tok.to_string(); i += 1; }
-            _ => { i += 1; }
-        }
-    }
-    let clean_dir = match check_cli_privacy(&dir) { Ok(p) => p, Err(msg) => { eprintln!("error: {msg}"); return 2; } };
-    let rd = match fs::read_dir(clean_dir) { Ok(r) => r, Err(e) => { eprintln!("error: ls {clean_dir}: {e}"); return 1; } };
-    let mut items: Vec<(bool, String)> = rd.filter_map(|e| e.ok()).map(|e| {
-        (e.file_type().map(|t| t.is_dir()).unwrap_or(false), e.file_name().to_string_lossy().into_owned())
-    }).collect();
-    items.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    let raw_len: usize = items.iter().map(|(_, n)| n.len() + 8).sum();
-    if let Some(ref pat) = grep_pat {
-        let Ok(rx) = Regex::new(pat) else { eprintln!("error: invalid regex '{pat}'"); return 1 };
-        items.retain(|(_, name)| rx.is_match(name));
-    }
-    let entries: Vec<String> = items.into_iter().map(|(is_dir, name)| {
-        if is_dir { format!("{} {}", paint(B_BLUE, "[DIR] "), paint(B_BLUE, &format!("{name}/"))) }
-        else { format!("{} {name}", paint(DIM, "[FILE]")) }
-    }).collect();
-    let total = entries.len();
-    let (lo, hi) = (s_line.unwrap_or(1).max(1) - 1, e_line.unwrap_or(total).min(total));
-    let sliced = if lo < hi && lo < total { &entries[lo..hi] } else { &[][..] };
-    let body = format!("{} {}  ({total} entries)\n{}", badge(B_BLUE, "📁", "LS"), fmt_path(clean_dir), sliced.join("\n"));
-    let out = condense_output(&body, DEFAULT_MAX_OUT, None);
-    record_cli_metric("list_directory", raw_len, out.len(), t0.elapsed().as_secs_f64() * 1000.0, false, None);
-    println!("{out}");
-    0
-}
-
 fn parse_file_slice(arg: &str) -> (String, Option<usize>, Option<usize>, Option<usize>) {
     if Path::new(arg).exists() { return (arg.to_string(), None, None, None); }
     if let Some((base, range)) = arg.rsplit_once(':') {

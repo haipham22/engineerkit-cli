@@ -178,6 +178,8 @@ def main():
         assert rc == 0 and cc_obj.get("continue") is True and "+    a + b + 4" in cc_obj.get("systemMessage", ""), cc_obj
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+    import cli_ls_sort_test
+    cli_ls_sort_test.run_tests()
     print("PASS cli_smoke_test")
 
 

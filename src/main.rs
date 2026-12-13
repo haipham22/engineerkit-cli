@@ -4,9 +4,11 @@ mod cli_delete;
 mod cli_diff;
 mod cli_edit_write;
 mod cli_grep;
+mod cli_ls;
 mod cli_output;
 mod cli_patch;
 mod cli_read_ls;
+mod cli_sort;
 mod cli_style;
 mod cli_syntax;
 mod dev_rules;
@@ -82,20 +84,16 @@ fn print_hooks_list() -> i32 {
     println!("  ek hooks post-tool        metrics-tap --post + post-edit-simplify-reminder (+ Claude user-diff)");
     println!("  ek hooks post-invocation  flush user-only markdown diffs (Antigravity)");
     println!("File CLI commands (default — zero MCP daemon):");
-    println!("  ek ls | ek grep | ek read | ek patch | ek patch-json | ek replace | ek edit | ek write | ek rm");
+    println!("  ek ls | ek grep | ek read | ek sort | ek patch | ek patch-json | ek replace | ek edit | ek write | ek rm");
     0
 }
 
 fn run_doctor() -> i32 {
     println!("ek {VERSION} (rust-native, cli-default)");
     println!("metrics_dir: {}", audit::metrics_dir().display());
-    if sentry::is_opted_out() {
-        println!("sentry: disabled (opted out)");
-    } else if let Some((_, env_name, rel)) = sentry::resolve_config(VERSION) {
-        println!("sentry: enabled (release={rel}, env={env_name})");
-    } else {
-        println!("sentry: disabled (default off; set SENTRY_DSN to enable)");
-    }
+    if sentry::is_opted_out() { println!("sentry: disabled (opted out)"); }
+    else if let Some((_, env_name, rel)) = sentry::resolve_config(VERSION) { println!("sentry: enabled (release={rel}, env={env_name})"); }
+    else { println!("sentry: disabled (default off; set SENTRY_DSN to enable)"); }
     print_hooks_list()
 }
 
@@ -108,15 +106,13 @@ fn run() -> i32 {
     }
     let args = &raw_args[idx..];
     match args.first().map(String::as_str) {
-        None | Some("--help" | "-h" | "help") => {
-            println!("Usage: ek [--color|--no-color] [--diff|--no-diff] <ls|grep|read|patch|patch-json|replace|edit|write|rm | hooks <event> | check-update | doctor | --version>");
-            0
-        }
+        None | Some("--help" | "-h" | "help") => { println!("Usage: ek [--color|--no-color] [--diff|--no-diff] <ls|grep|read|sort|patch|patch-json|replace|edit|write|rm | hooks <event> | check-update | doctor | --version>"); 0 }
         Some("--version" | "-V" | "version") => { println!("ek {VERSION}"); 0 }
         Some("doctor") => run_doctor(),
-        Some("ls") => cli_read_ls::run_cli_ls(&args[1..]),
+        Some("ls") => cli_ls::run_cli_ls(&args[1..]),
         Some("grep") => cli_grep::run_cli_grep(&args[1..]),
         Some("read") => cli_read_ls::run_cli_read(&args[1..]),
+        Some("sort") => cli_sort::run_cli_sort(&args[1..]),
         Some("patch") => cli_patch::run_cli_patch(&args[1..]),
         Some("patch-json" | "patch_json") => cli_patch::run_cli_patch_json(&args[1..]),
         Some("replace") => cli_edit_write::run_cli_replace(&args[1..]),

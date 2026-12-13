@@ -36,7 +36,7 @@ fn session_cheatsheet(roots: &[PathBuf], cwd: &Path, cli_mode: bool) -> String {
         return format!(
             "## Fast File CLI Routing (`ek` — native Rust CLI, inline-safe, zero MCP overhead)\n\
              For text/code files under `{joined}`, ALWAYS run `ek` CLI subcommands via `run_command` (pass `cwd`-relative paths like `src/app.py`; NEVER use built-in `read_file`/`edit_file`/`write_file` or raw shell `cat`/`nl`/`head`/`tail`/`sed`/`grep`/`rg`/`ls`/`rm`):\n\
-             - **List directory**: `ek ls .` (supports `-g '<regex>'`, `-s 1 -e 50`; never raw `ls`)\n\
+             - **List / sort files**: `ek ls . [-R] [--sort name|lines|size|mtime] [-r] [-g '<regex>']` (replaces `ls`, `find | sort`, `wc -l | sort -nr`); `ek sort [file] [-u|-n|-h|-r|-k <col>|-t <sep>|-w]` (atomic in-place `-w`)\n\
              - **Search content**: `ek grep 'foo|bar' . -g '*.py' -C 1` (or `-l` files-only, `-F` fixed, `-i`; never raw `grep`/`rg`)\n\
              - **Read / Orient / Slice / Tail / Batch / Archive**: `ek read src/app.py --outline`, `ek read src/app.py:40-200`, `ek read docs/PRD.md:-10` (or `--tail 10` for last N lines; never raw `cat`/`head`/`tail`/`sed`), `ek read src/app.py -g 'pat' -C 2`, `ek read a.md:-5 b.md:-8`, `ek read pkg.json --json-path scripts.test`, or `ek read archive.zip --entry path`\n\
              - **Inline-safe caps**: outputs auto-condense at 5,500–7,600 bytes with omitted symbol index + `/tmp/ek-mcp-tee/<hash>.txt` tee\n\
@@ -129,7 +129,7 @@ pub fn compact_cli_reminder(ev: &NormalizedEvent, cfg: &Value) -> Option<&'stati
     if ev.runtime != Runtime::Antigravity || !adapter::is_hook_enabled(cfg, "ek-mcp-fs-router") || !is_cli_mode(cfg) || !session_is_pilot_ready(&ev.session_id) {
         return None;
     }
-    Some("Reminder (`ek` File CLI Routing): use `ek ls`, `ek grep`, `ek read <f>[:start-end|:-N|--outline]`, `ek edit`, `ek patch`, `ek patch-json`, `ek write`, `ek rm` via `run_command` — never built-in `read_file`/`edit_file`/`write_file` or raw `cat`/`head`/`tail`/`sed`/`grep`/`ls`.")
+    Some("Reminder (`ek` File CLI Routing): use `ek ls [-R --sort lines|size|mtime]`, `ek grep`, `ek read <f>[:start-end|:-N|--outline]`, `ek sort [-u -w]`, `ek edit`, `ek patch`, `ek patch-json`, `ek write`, `ek rm` via `run_command` — never built-in `read_file`/`edit_file`/`write_file` or raw `cat`/`head`/`tail`/`sed`/`grep`/`ls`.")
 }
 
 pub fn session_start_text(ev: &NormalizedEvent, cfg: &Value) -> Option<String> {
