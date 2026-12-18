@@ -18,11 +18,6 @@ impl TempDir {
         fs::write(&p, body).unwrap();
         p
     }
-    fn dir(&self, rel: &str) -> PathBuf {
-        let p = self.0.join(rel);
-        fs::create_dir_all(&p).unwrap();
-        p
-    }
 }
 
 impl Drop for TempDir {

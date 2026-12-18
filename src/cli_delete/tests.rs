@@ -122,6 +122,7 @@ fn run_cli_rm_missing_and_protected() {
     assert!(Path::new(&keep).exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn run_cli_rm_symlink_to_dir_removes_link_only() {
     let t = TestEnv::new("rm-link");
