@@ -1,6 +1,6 @@
 [package]
 name = "engineerkit-cli"
-version = "0.1.13"
+version = "0.1.14"
 edition = "2021"
 description = "Fast native Rust file CRUD & lifecycle hooks CLI for AI coding agents (Claude Code, Antigravity)"
 license = "MIT"

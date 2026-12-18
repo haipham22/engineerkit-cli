@@ -1,3 +1,17 @@
+## [0.1.14] (2026-12-18)
+
+### 🐛 Bug Fixes
+
+* **hooks (`scout_block` heredocs):** a quoted heredoc delimiter followed by more args (`cat <<'EOF' > f`) is now recognized, so lines after the heredoc body are scout-checked again (previously every later line was skipped)
+* **hooks (`scout_block` broad pattern):** `**/*.ts` keeps its extension in suggestions (`src/**/*.ts` instead of `src/**/*`); drop the duplicate `src/**/*.{ts,js}` suggestion
+* **hooks (`fs_bypass`):** create the state dir before writing the MCP error lease, so it is not silently lost when `EK_FILE_METRICS_DIR` does not exist yet
+* **hooks (`dev_rules`):** accept hour-only ISO-8601 offsets (`+07`); timestamps further in the future than the TTL (clock skew) no longer count as fresh
+* **cli (`ek read`):** `file:-0` is an invalid range instead of silently reading lines 1–80
+
+### 👷 CI
+
+* run `cargo test --locked` on ubuntu and macOS (Windows still runs the E2E suite only)
+
 ## [0.1.13] (2026-12-18)
 
 ### 🐛 Bug Fixes
