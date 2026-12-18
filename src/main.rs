@@ -31,6 +31,10 @@ mod user_diff;
 mod write_guards;
 mod write_helpers;
 
+/// Serializes unit tests that mutate process env vars (env is process-global).
+#[cfg(test)]
+pub(crate) static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 use serde_json::Value;
 use std::env;
 use std::io::{self, Read, Write};
@@ -192,3 +196,8 @@ fn main() {
     let code = std::panic::catch_unwind(run).unwrap_or_else(|_| handle_panic_fail_open());
     process::exit(code);
 }
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod tests_dispatch;

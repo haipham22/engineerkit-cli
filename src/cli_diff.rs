@@ -75,10 +75,7 @@ fn render_code_with_peer(clipped: &str, peer: Option<&str>, row_bg: &str, wrd_bg
     let Some(p_raw) = peer else { return highlight_code_fg(clipped) };
     let (p_clip, _) = clip_chars(p_raw, ROW_COLS - 9);
     let (a, b): (Vec<char>, Vec<char>) = (clipped.chars().collect(), p_clip.chars().collect());
-    let mut pre = 0usize;
-    while pre < a.len() && pre < b.len() && a[pre] == b[pre] { pre += 1; }
-    let mut suf = 0usize;
-    while a.len().saturating_sub(suf) > pre && b.len().saturating_sub(suf) > pre && a[a.len() - 1 - suf] == b[b.len() - 1 - suf] { suf += 1; }
+    let (pre, suf) = common_affix(&a, &b);
     let mid_end = a.len().saturating_sub(suf);
     if pre >= mid_end || (pre == 0 && suf == 0) {
         return highlight_code_fg(clipped);
@@ -101,7 +98,16 @@ fn fmt_diff_row(lineno: usize, sign: char, text: &str, peer: Option<&str>) -> St
     format!("{row_bg}{gut_fg}{lineno:>6} {sign} {code_s}{pad}{RESET}")
 }
 
-pub(crate) fn lcs_ops<'a>(rem: &[&'a str], add: &[&'a str], base_old: usize, base_new: usize) -> Vec<(char, usize, &'a str)> {
+/// Lengths of the shared prefix and (non-overlapping) shared suffix of two slices.
+pub(crate) fn common_affix<T: PartialEq>(a: &[T], b: &[T]) -> (usize, usize) {
+    let pre = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let max_suf = a.len().min(b.len()) - pre;
+    let suf = a.iter().rev().zip(b.iter().rev()).take(max_suf).take_while(|(x, y)| x == y).count();
+    (pre, suf)
+}
+
+/// dp[i][j] = LCS length of rem[i..] and add[j..].
+fn lcs_table(rem: &[&str], add: &[&str]) -> Vec<Vec<u16>> {
     let (m, n) = (rem.len(), add.len());
     let mut dp = vec![vec![0u16; n + 1]; m + 1];
     for i in (0..m).rev() {
@@ -109,6 +115,12 @@ pub(crate) fn lcs_ops<'a>(rem: &[&'a str], add: &[&'a str], base_old: usize, bas
             dp[i][j] = if rem[i] == add[j] { dp[i + 1][j + 1] + 1 } else { dp[i + 1][j].max(dp[i][j + 1]) };
         }
     }
+    dp
+}
+
+pub(crate) fn lcs_ops<'a>(rem: &[&'a str], add: &[&'a str], base_old: usize, base_new: usize) -> Vec<(char, usize, &'a str)> {
+    let (m, n) = (rem.len(), add.len());
+    let dp = lcs_table(rem, add);
     let (mut i, mut j, mut ops) = (0usize, 0usize, Vec::new());
     while i < m || j < n {
         if i < m && j < n && rem[i] == add[j] {
@@ -122,7 +134,6 @@ pub(crate) fn lcs_ops<'a>(rem: &[&'a str], add: &[&'a str], base_old: usize, bas
     ops
 }
 
-
 pub fn render_all_lines(content: &str, sign: char, max_lines: usize) -> String {
     if !use_diff() { return String::new(); }
     let lines: Vec<&str> = content.lines().collect();
@@ -131,3 +142,6 @@ pub fn render_all_lines(content: &str, sign: char, max_lines: usize) -> String {
     if lines.len() > max_lines { rows.push(paint(DIM, &format!("       ... ({sign}{} more lines)", lines.len() - max_lines))); }
     rows.join("\n")
 }
+
+#[cfg(test)]
+mod tests;

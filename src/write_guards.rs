@@ -9,14 +9,25 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Instant;
 
+mod integrity;
+use integrity::{duplicate_findings, is_placeholder_zone, line_rule, mixed_script_finding, IntegrityCfg};
+
 const TEST_SEGS: &[&str] = &["tests/", "test/", "e2e/", "__tests__/", ".test.", ".spec."];
 const MOJIBAKE: &[&str] = &[
-    "â€", "Ã©", "Ã¨", "Ãª", "Ã«", "Ã­", "Ã³", "Ãº", "Ã±", "Ã£", "Ã§", "Ã´",
+    "â€", "Ã©", "Ã¨", "Ãª", "Ã«", "Ã\u{AD}", "Ã³", "Ãº", "Ã±", "Ã£", "Ã§", "Ã´",
     "Ã¢", "Ã»", "Ã¼", "Ã¶", "ÃŸ", "Ã‰", "Ãˆ", "Ã‘", "â„¢", "Â«", "Â·",
     "å¥½", "å¤§", "çš„", "ä¸", "äº", "ä»¬", "ã€", "ã‚", "ãƒ", "ã®", "ã—", "ãŠ", "ãŒ",
 ];
 const PLACEHOLDERS: &[&str] = &["{{PROJECT_NAME}}", "{{SCREEN_NO}}", "{{DATE}}", "_TO_FILL_"];
 const TEMPLATE_ZONES: &[&str] = &["context/", "skills/", "docs/", "plans/", "guide/", "templates/"];
+
+/// Up to 8 "  rule  <-  line" rows, each line trimmed to 100 chars.
+fn format_findings(findings: &[(&str, String)]) -> String {
+    findings.iter().take(8).map(|(r, l)| {
+        let s: String = l.trim().chars().take(100).collect();
+        format!("  {r}  <-  {s}")
+    }).collect::<Vec<_>>().join("\n")
+}
 
 fn leak_rx() -> &'static (Regex, Regex, Regex, Regex) {
     static R: OnceLock<(Regex, Regex, Regex, Regex)> = OnceLock::new();
@@ -68,10 +79,7 @@ pub fn evaluate_demo_leak_guard(ev: &NormalizedEvent, cfg: &Value) -> Result<(),
         }
     }
     if findings.is_empty() { return Ok(()); }
-    let detail = findings.iter().take(8).map(|(r, l)| {
-        let s: String = l.trim().chars().take(100).collect();
-        format!("  {r}  <-  {s}")
-    }).collect::<Vec<_>>().join("\n");
+    let detail = format_findings(&findings);
     Err(format!(
         "demo leak guard: gallery/demo markup must not leak into app code\n{detail}\n\
          data-screen / data-component / data-state / data-pattern are prototype\n\
@@ -82,65 +90,23 @@ pub fn evaluate_demo_leak_guard(ev: &NormalizedEvent, cfg: &Value) -> Result<(),
     ))
 }
 
-fn is_cjk(c: char) -> bool {
-    matches!(c as u32, 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF)
-}
-
 pub fn evaluate_write_integrity_guard(ev: &NormalizedEvent, cfg: &Value) -> Result<Option<String>, String> {
     if !adapter::is_hook_enabled(cfg, "ek-write-integrity-guard") || !matches!(ev.tool_name.as_str(), "Write" | "Edit" | "MultiEdit") {
         return Ok(None);
     }
     let fp = ev.tool_input.get("file_path").and_then(Value::as_str).unwrap_or("");
     let Some(rel) = rel_inside_project(&ev.cwd, fp) else { return Ok(None) };
-    let sec = cfg.get("integrity");
-    let mode = sec.and_then(|s| s.get("mode")).and_then(Value::as_str).filter(|m| matches!(*m, "enforce" | "log-only")).unwrap_or("log-only");
-    let max_uffd = sec.and_then(|s| s.get("max_uffd")).and_then(Value::as_u64).unwrap_or(2) as usize;
-    let dup_lines = sec.and_then(|s| s.get("dup_lines")).and_then(Value::as_u64).unwrap_or(3) as usize;
-    let dup_min_len = sec.and_then(|s| s.get("dup_min_len")).and_then(Value::as_u64).unwrap_or(12) as usize;
-    let cjk_max_ratio = sec.and_then(|s| s.get("cjk_max_ratio")).and_then(Value::as_f64).unwrap_or(0.2);
-
-    let low = rel.to_lowercase();
-    let fname = low.rsplit('/').next().unwrap_or(&low);
-    let placeholder_zone = low.ends_with(".tmpl") || low.ends_with(".example")
-        || TEMPLATE_ZONES.iter().any(|z| low.contains(z)) || fname.contains("template");
+    let ic = IntegrityCfg::from(cfg);
+    let placeholder_zone = is_placeholder_zone(&rel);
 
     let lines = new_write_lines(&ev.tool_name, &ev.tool_input, false);
-    let mut findings = Vec::new();
-    for line in &lines {
-        if line.chars().filter(|c| *c == '\u{FFFD}').count() >= max_uffd {
-            findings.push(("C1 replacement-char", line.clone()));
-        } else if MOJIBAKE.iter().any(|b| line.contains(b)) {
-            findings.push(("C2 mojibake", line.clone()));
-        } else if !placeholder_zone && PLACEHOLDERS.iter().any(|p| line.contains(p)) {
-            findings.push(("C4 placeholder", line.clone()));
-        }
-    }
-    let mut run_len = 1usize;
-    for i in 1..lines.len() {
-        let same = lines[i] == lines[i - 1] && lines[i].trim().chars().count() >= dup_min_len;
-        run_len = if same { run_len + 1 } else { 1 };
-        if run_len >= dup_lines { findings.push(("C3 duplicate-block", lines[i].clone())); }
-    }
-    let (mut total_letters, mut cjk_letters, mut first_cjk) = (0usize, 0usize, None);
-    for line in &lines {
-        for ch in line.chars() {
-            if ch.is_alphabetic() {
-                total_letters += 1;
-                if is_cjk(ch) {
-                    cjk_letters += 1;
-                    if first_cjk.is_none() { first_cjk = Some(line.clone()); }
-                }
-            }
-        }
-    }
-    if total_letters > 0 && cjk_letters > 0 && (cjk_letters as f64) / (total_letters as f64) < cjk_max_ratio {
-        findings.push(("C5 mixed-script", first_cjk.unwrap_or_default()));
-    }
+    let mut findings: Vec<(&str, String)> = lines.iter()
+        .filter_map(|line| line_rule(line, &ic, placeholder_zone).map(|r| (r, line.clone())))
+        .collect();
+    findings.extend(duplicate_findings(&lines, &ic));
+    if let Some(line) = mixed_script_finding(&lines, ic.cjk_max_ratio) { findings.push(("C5 mixed-script", line)); }
     if findings.is_empty() { return Ok(None); }
-    let detail = findings.iter().take(8).map(|(r, l)| {
-        let s: String = l.trim().chars().take(100).collect();
-        format!("  {r}  <-  {s}")
-    }).collect::<Vec<_>>().join("\n");
+    let detail = format_findings(&findings);
     let zones = TEMPLATE_ZONES.join(", ");
     let msg = format!(
         "write integrity guard: newly written lines look corrupted\n{detail}\n\
@@ -148,7 +114,7 @@ pub fn evaluate_write_integrity_guard(ev: &NormalizedEvent, cfg: &Value) -> Resu
          False positive on purpose? disable: .ek.json hooks.\"ek-write-integrity-guard\": false\n\
          (placeholder rule skipped for: {zones}*.tmpl, *.example)\n"
     );
-    if mode == "enforce" { Err(msg) } else { Ok(Some(msg)) }
+    if ic.enforce { Err(msg) } else { Ok(Some(msg)) }
 }
 
 pub fn run_demo_leak_guard(payload: &Value, t0: Instant) -> i32 {
@@ -186,3 +152,8 @@ pub fn run_pre_write(payload: &Value, t0: Instant) -> i32 {
         Err((hook, msg)) => adapter::emit_block(&ev, hook, "PreToolUse", &msg, "deny", t0),
     }
 }
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod tests_pre_write;

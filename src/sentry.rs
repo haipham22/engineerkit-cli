@@ -143,3 +143,6 @@ pub fn report_error(
     };
     ok.then_some(ev_id)
 }
+
+#[cfg(test)]
+mod tests;

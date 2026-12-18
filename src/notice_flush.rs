@@ -84,3 +84,6 @@ pub fn run_notice_flush(payload: &Value, t0: Instant) -> i32 {
     }
     adapter::emit_inject(&ev, "ek_notice_flush.py", "PreInvocation", &items.join("\n\n"), t0)
 }
+
+#[cfg(test)]
+mod tests;

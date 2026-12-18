@@ -188,3 +188,8 @@ pub fn run_pre_invocation(payload: &Value, t0: Instant) -> i32 {
     if steps.is_empty() { println!("{{}}"); } else { println!("{}", json!({"injectSteps": steps})); }
     0
 }
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod tests_hooks;

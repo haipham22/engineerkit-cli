@@ -1,6 +1,6 @@
 use crate::cli_diff::{claude_header, DOT_GREEN};
 use crate::cli_output::{check_cli_privacy, condense_output, record_cli_metric, DEFAULT_MAX_OUT, TARGETED_MAX_OUT};
-use crate::cli_style::{consume_display_flag, paint, sep_dot, GREEN, RED};
+use crate::cli_style::{paint, sep_dot, GREEN, RED};
 use crate::user_diff;
 use std::cmp::Ordering;
 use std::fs;
@@ -8,6 +8,9 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomOrd};
 use std::time::Instant;
+
+mod args;
+use args::parse_sort_args;
 
 static TMP_SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -103,89 +106,62 @@ fn apply_flag_char(c: char, opts: &mut SortOpts) -> bool {
     true
 }
 
-pub fn run_cli_sort(args: &[String]) -> i32 {
-    let t0 = Instant::now();
-    let (mut opts, mut files, mut i) = (SortOpts::default(), Vec::<String>::new(), 0usize);
-    while i < args.len() {
-        match args[i].as_str() {
-            "--help" => {
-                println!("Usage: ek sort [file...] [-u] [-n] [-h] [-r] [-i] [-k <col>] [-t <sep>] [-w|--write] [-s <start>] [-e <end>]");
-                return 0;
-            }
-            "-u" | "--unique" => { opts.unique = true; i += 1; }
-            "-n" | "--numeric" => { opts.numeric = true; i += 1; }
-            "-h" | "--human-numeric" => { opts.human = true; i += 1; }
-            "-r" | "--reverse" => { opts.reverse = true; i += 1; }
-            "-i" | "-f" | "--ignore-case" => { opts.ignore_case = true; i += 1; }
-            "-w" | "--write" | "--in-place" => { opts.write = true; i += 1; }
-            "-k" | "--key" if i + 1 < args.len() => {
-                let Some(k) = parse_key_col(&args[i + 1]) else { eprintln!("error: invalid -k '{}'", args[i + 1]); return 2; };
-                opts.key_col = Some(k); i += 2;
-            }
-            tok if tok.starts_with("--key=") => {
-                let Some(k) = parse_key_col(&tok[6..]) else { eprintln!("error: invalid {tok}"); return 2; };
-                opts.key_col = Some(k); i += 1;
-            }
-            tok if tok.starts_with("-k") && tok.len() > 2 => {
-                let Some(k) = parse_key_col(&tok[2..]) else { eprintln!("error: invalid {tok}"); return 2; };
-                opts.key_col = Some(k); i += 1;
-            }
-            "-t" | "--sep" | "--field-separator" if i + 1 < args.len() => { opts.sep = Some(args[i + 1].clone()); i += 2; }
-            tok if tok.starts_with("--sep=") => { opts.sep = Some(tok[6..].to_string()); i += 1; }
-            tok if tok.starts_with("-t") && tok.len() > 2 => { opts.sep = Some(tok[2..].to_string()); i += 1; }
-            "-s" | "--start" | "--start-line" if i + 1 < args.len() => { opts.s_line = args[i + 1].parse().ok(); i += 2; }
-            "-e" | "--end" | "--end-line" if i + 1 < args.len() => { opts.e_line = args[i + 1].parse().ok(); i += 2; }
-            "--max" | "--max-chars" if i + 1 < args.len() => { opts.max_c = args[i + 1].parse().ok(); i += 2; }
-            tok if tok.starts_with('-') && !tok.starts_with("--") && tok.len() > 2 && tok[1..].chars().all(|c| matches!(c, 'u'|'n'|'h'|'r'|'i'|'f'|'w')) => {
-                for c in tok[1..].chars() { apply_flag_char(c, &mut opts); }
-                i += 1;
-            }
-            tok if consume_display_flag(tok) => { i += 1; }
-            "-" => { i += 1; }
-            tok if !tok.starts_with('-') => { files.push(tok.to_string()); i += 1; }
-            tok => { eprintln!("error: unknown option '{tok}'"); return 2; }
-        }
+fn sort_summaries(n: usize, dropped: usize) -> (String, String) {
+    if dropped == 0 {
+        return (format!("Sorted {n} lines"), format!("Sorted {} lines", paint(GREEN, &n.to_string())));
     }
-    let mut clean_files = Vec::new();
-    for f in &files {
-        match check_cli_privacy(f) { Ok(p) => clean_files.push(p.to_string()), Err(m) => { eprintln!("error: {m}"); return 2; } }
+    let plain = format!("Sorted {n} lines (removed {dropped} duplicate{})", if dropped == 1 { "" } else { "s" });
+    let styled = format!("Sorted {} lines ({}{})", paint(GREEN, &n.to_string()), sep_dot(), paint(RED, &format!("-{dropped} dup")));
+    (plain, styled)
+}
+
+/// Sorts one file in place; returns its receipt line, or `Err(exit_code)`.
+fn sort_file_in_place(fpath: &str, opts: &SortOpts, t0: Instant) -> Result<String, i32> {
+    let orig = fs::read_to_string(fpath).map_err(|e| { eprintln!("error: read {fpath}: {e}"); 1 })?;
+    let orig_lines: Vec<&str> = orig.lines().collect();
+    let sorted = sort_lines(orig_lines.clone(), opts);
+    let mut updated = sorted.join("\n");
+    if (orig.ends_with('\n') || orig.is_empty()) && !updated.is_empty() { updated.push('\n'); }
+    if updated == orig { return Ok(claude_header(DOT_GREEN, "Update", fpath, "already sorted (no changes)")); }
+    write_atomic(Path::new(fpath), &updated).map_err(|e| { eprintln!("error: write {fpath}: {e}"); 1 })?;
+    let (plain_sum, sum) = sort_summaries(sorted.len(), orig_lines.len().saturating_sub(sorted.len()));
+    user_diff::record_edit_diff("Update", fpath, &plain_sum, &orig, &updated);
+    let r = claude_header(DOT_GREEN, "Update", fpath, &sum);
+    record_cli_metric("sort_write", orig.len(), r.len(), t0.elapsed().as_secs_f64() * 1000.0, false, Some(orig_lines.len()));
+    Ok(r)
+}
+
+fn run_sort_write(clean_files: &[String], opts: &SortOpts, t0: Instant) -> i32 {
+    if clean_files.is_empty() { eprintln!("error: ek sort -w requires at least one <file>"); return 2; }
+    let mut receipts = Vec::new();
+    for fpath in clean_files {
+        match sort_file_in_place(fpath, opts, t0) { Ok(r) => receipts.push(r), Err(code) => return code }
     }
-    if opts.write {
-        if clean_files.is_empty() { eprintln!("error: ek sort -w requires at least one <file>"); return 2; }
-        let mut receipts = Vec::new();
-        for fpath in &clean_files {
-            let orig = match fs::read_to_string(fpath) { Ok(s) => s, Err(e) => { eprintln!("error: read {fpath}: {e}"); return 1; } };
-            let orig_lines: Vec<&str> = orig.lines().collect();
-            let sorted = sort_lines(orig_lines.clone(), &opts);
-            let mut updated = sorted.join("\n");
-            if (orig.ends_with('\n') || orig.is_empty()) && !updated.is_empty() { updated.push('\n'); }
-            if updated == orig {
-                receipts.push(claude_header(DOT_GREEN, "Update", fpath, "already sorted (no changes)"));
-                continue;
-            }
-            if let Err(e) = write_atomic(Path::new(fpath), &updated) { eprintln!("error: write {fpath}: {e}"); return 1; }
-            let dropped = orig_lines.len().saturating_sub(sorted.len());
-            let plain_sum = if dropped > 0 { format!("Sorted {} lines (removed {dropped} duplicate{})", sorted.len(), if dropped == 1 { "" } else { "s" }) } else { format!("Sorted {} lines", sorted.len()) };
-            user_diff::record_edit_diff("Update", fpath, &plain_sum, &orig, &updated);
-            let sum = if dropped > 0 { format!("Sorted {} lines ({}{})", paint(GREEN, &sorted.len().to_string()), sep_dot(), paint(RED, &format!("-{dropped} dup"))) } else { format!("Sorted {} lines", paint(GREEN, &sorted.len().to_string())) };
-            let r = claude_header(DOT_GREEN, "Update", fpath, &sum);
-            receipts.push(r);
-            record_cli_metric("sort_write", orig.len(), receipts.last().map(|s| s.len()).unwrap_or(0), t0.elapsed().as_secs_f64() * 1000.0, false, Some(orig_lines.len()));
-        }
-        println!("{}", receipts.join("\n"));
-        return 0;
-    }
+    println!("{}", receipts.join("\n"));
+    0
+}
+
+fn read_sort_input(clean_files: &[String]) -> Result<String, i32> {
     let mut raw = String::new();
     if clean_files.is_empty() {
         let _ = io::stdin().read_to_string(&mut raw);
-    } else {
-        for fpath in &clean_files {
-            match fs::read_to_string(fpath) {
-                Ok(s) => { if !raw.is_empty() && !raw.ends_with('\n') { raw.push('\n'); } raw.push_str(&s); }
-                Err(e) => { eprintln!("error: read {fpath}: {e}"); return 1; }
-            }
-        }
+        return Ok(raw);
     }
+    for fpath in clean_files {
+        let s = fs::read_to_string(fpath).map_err(|e| { eprintln!("error: read {fpath}: {e}"); 1 })?;
+        if !raw.is_empty() && !raw.ends_with('\n') { raw.push('\n'); }
+        raw.push_str(&s);
+    }
+    Ok(raw)
+}
+
+pub fn run_cli_sort(args: &[String]) -> i32 {
+    let t0 = Instant::now();
+    let (opts, files) = match parse_sort_args(args) { Ok(v) => v, Err(code) => return code };
+    let clean_files: Result<Vec<String>, String> = files.iter().map(|f| check_cli_privacy(f).map(str::to_string)).collect();
+    let clean_files = match clean_files { Ok(v) => v, Err(m) => { eprintln!("error: {m}"); return 2; } };
+    if opts.write { return run_sort_write(&clean_files, &opts, t0); }
+    let raw = match read_sort_input(&clean_files) { Ok(s) => s, Err(code) => return code };
     let sorted = sort_lines(raw.lines().collect(), &opts);
     let total = sorted.len();
     let (lo, hi) = (opts.s_line.unwrap_or(1).max(1) - 1, opts.e_line.unwrap_or(total).min(total));

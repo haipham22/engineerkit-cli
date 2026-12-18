@@ -165,3 +165,6 @@ pub fn record_cli_metric(tool: &str, raw_chars: usize, out_chars: usize, exec_ms
     if let (Some(il), Some(o)) = (input_lines, row.as_object_mut()) { o.insert("input_lines".into(), json!(il)); }
     audit::append_jsonl("hub-events.jsonl", &row);
 }
+
+#[cfg(test)]
+mod tests;

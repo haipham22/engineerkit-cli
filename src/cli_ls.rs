@@ -1,7 +1,7 @@
 use crate::cli_output::{
     check_cli_privacy, condense_output, record_cli_metric, DEFAULT_MAX_OUT, TARGETED_MAX_OUT,
 };
-use crate::cli_style::{badge, consume_display_flag, fmt_bytes, fmt_path, paint, B_BLUE, DIM};
+use crate::cli_style::{badge, fmt_bytes, fmt_path, paint, B_BLUE, DIM};
 use crate::fs_paths::has_binary_ext;
 use crate::privacy;
 use crate::scout_match::DEFAULT_PATTERNS;
@@ -10,6 +10,9 @@ use std::cmp::Ordering;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, UNIX_EPOCH};
+
+mod args;
+use args::parse_ls_args;
 
 const MAX_LINE_COUNT_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -113,70 +116,49 @@ fn render_entry(e: &LsEntry, mode: SortBy) -> String {
     }
 }
 
+fn collect_flat(base_path: &Path, clean_dir: &str) -> Result<Vec<LsEntry>, i32> {
+    let rd = fs::read_dir(base_path).map_err(|e| { eprintln!("error: ls {clean_dir}: {e}"); 1 })?;
+    Ok(rd.filter_map(|x| x.ok()).map(|e| {
+        let meta = e.metadata().ok();
+        LsEntry {
+            is_dir: e.file_type().map(|t| t.is_dir()).unwrap_or(false),
+            rel: e.file_name().to_string_lossy().into_owned(), full_path: e.path(),
+            size: meta.as_ref().map(|m| m.len()).unwrap_or(0),
+            mtime: meta.as_ref().map(mtime_secs).unwrap_or(0), lines: None,
+        }
+    }).collect())
+}
+
+fn collect_items(base_path: &Path, clean_dir: &str, recursive: bool) -> Result<Vec<LsEntry>, i32> {
+    if !recursive { return collect_flat(base_path, clean_dir); }
+    if !base_path.is_dir() { eprintln!("error: ls {clean_dir}: not a directory"); return Err(1); }
+    let mut items = Vec::new();
+    collect_recursive(base_path, base_path, &mut items);
+    Ok(items)
+}
+
 pub fn run_cli_ls(args: &[String]) -> i32 {
     let t0 = Instant::now();
-    let (mut dir, mut grep_pat, mut s_line, mut e_line, mut max_c) = (".".to_string(), None::<String>, None::<usize>, None::<usize>, None::<usize>);
-    let (mut recursive, mut reverse, mut sort_by, mut i) = (false, false, SortBy::Name, 0usize);
-    while i < args.len() {
-        match args[i].as_str() {
-            "-R" | "--recursive" => { recursive = true; i += 1; }
-            "-r" | "--reverse" => { reverse = true; i += 1; }
-            "--sort" if i + 1 < args.len() => {
-                let Some(m) = parse_sort_mode(&args[i + 1]) else { eprintln!("error: invalid --sort '{}' (expected name|lines|size|mtime)", args[i + 1]); return 2; };
-                sort_by = m; i += 2;
-            }
-            tok if tok.starts_with("--sort=") => {
-                let val = &tok["--sort=".len()..];
-                let Some(m) = parse_sort_mode(val) else { eprintln!("error: invalid --sort '{val}' (expected name|lines|size|mtime)"); return 2; };
-                sort_by = m; i += 1;
-            }
-            "-g" | "--grep" if i + 1 < args.len() => { grep_pat = Some(args[i + 1].clone()); i += 2; }
-            "-s" | "--start" | "--start-line" if i + 1 < args.len() => { s_line = args[i + 1].parse().ok(); i += 2; }
-            "-e" | "--end" | "--end-line" if i + 1 < args.len() => { e_line = args[i + 1].parse().ok(); i += 2; }
-            "--max" | "--max-chars" if i + 1 < args.len() => { max_c = args[i + 1].parse().ok(); i += 2; }
-            tok if tok.starts_with('-') && !tok.starts_with("--") && tok.len() > 2 && tok[1..].chars().all(|c| matches!(c, 'R' | 'r')) => {
-                for c in tok[1..].chars() { if c == 'R' { recursive = true; } else { reverse = true; } }
-                i += 1;
-            }
-            tok if consume_display_flag(tok) => { i += 1; }
-            "-h" | "--help" => { println!("Usage: ek ls [dir] [-R] [--sort name|lines|size|mtime] [-r] [-g <pattern>] [-s <start>] [-e <end>]"); return 0; }
-            tok if !tok.starts_with('-') => { dir = tok.to_string(); i += 1; }
-            _ => { i += 1; }
-        }
-    }
-    let clean_dir = match check_cli_privacy(&dir) { Ok(p) => p, Err(msg) => { eprintln!("error: {msg}"); return 2; } };
+    let o = match parse_ls_args(args) { Ok(o) => o, Err(code) => return code };
+    let clean_dir = match check_cli_privacy(&o.dir) { Ok(p) => p, Err(msg) => { eprintln!("error: {msg}"); return 2; } };
     let base_path = Path::new(clean_dir);
-    let mut items = Vec::new();
-    if recursive {
-        if !base_path.is_dir() { eprintln!("error: ls {clean_dir}: not a directory"); return 1; }
-        collect_recursive(base_path, base_path, &mut items);
-    } else {
-        let rd = match fs::read_dir(base_path) { Ok(r) => r, Err(e) => { eprintln!("error: ls {clean_dir}: {e}"); return 1; } };
-        for e in rd.filter_map(|x| x.ok()) {
-            let meta = e.metadata().ok();
-            items.push(LsEntry {
-                is_dir: e.file_type().map(|t| t.is_dir()).unwrap_or(false),
-                rel: e.file_name().to_string_lossy().into_owned(), full_path: e.path(),
-                size: meta.as_ref().map(|m| m.len()).unwrap_or(0),
-                mtime: meta.as_ref().map(mtime_secs).unwrap_or(0), lines: None,
-            });
-        }
-    }
+    let mut items = match collect_items(base_path, clean_dir, o.recursive) { Ok(v) => v, Err(code) => return code };
     let raw_len: usize = items.iter().map(|e| e.rel.len() + 12).sum();
-    if let Some(ref pat) = grep_pat {
+    if let Some(ref pat) = o.grep_pat {
         let Ok(rx) = Regex::new(pat) else { eprintln!("error: invalid regex '{pat}'"); return 1 };
         items.retain(|e| rx.is_match(&e.rel));
     }
-    if sort_by == SortBy::Lines {
-        for e in &mut items { if !e.is_dir { e.lines = count_file_lines(&e.full_path, &e.rel, e.size); } }
+    if o.sort_by == SortBy::Lines {
+        for e in items.iter_mut().filter(|e| !e.is_dir) { e.lines = count_file_lines(&e.full_path, &e.rel, e.size); }
     }
-    sort_entries(&mut items, sort_by, reverse);
-    let entries: Vec<String> = items.iter().map(|e| render_entry(e, sort_by)).collect();
+    sort_entries(&mut items, o.sort_by, o.reverse);
+    let entries: Vec<String> = items.iter().map(|e| render_entry(e, o.sort_by)).collect();
     let total = entries.len();
-    let (lo, hi) = (s_line.unwrap_or(1).max(1) - 1, e_line.unwrap_or(total).min(total));
+    let (lo, hi) = (o.s_line.unwrap_or(1).max(1) - 1, o.e_line.unwrap_or(total).min(total));
     let sliced = if lo < hi && lo < total { &entries[lo..hi] } else { &[][..] };
     let body = format!("{} {}  ({total} entries)\n{}", badge(B_BLUE, "📁", "LS"), fmt_path(clean_dir), sliced.join("\n"));
-    let cap = max_c.unwrap_or(if s_line.is_some() || e_line.is_some() || grep_pat.is_some() { TARGETED_MAX_OUT } else { DEFAULT_MAX_OUT });
+    let targeted = o.s_line.is_some() || o.e_line.is_some() || o.grep_pat.is_some();
+    let cap = o.max_c.unwrap_or(if targeted { TARGETED_MAX_OUT } else { DEFAULT_MAX_OUT });
     let out = condense_output(&body, cap, None);
     record_cli_metric("list_directory", raw_len, out.len(), t0.elapsed().as_secs_f64() * 1000.0, false, None);
     println!("{out}");

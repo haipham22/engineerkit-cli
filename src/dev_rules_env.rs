@@ -194,3 +194,6 @@ pub fn build_reminder_context(cwd: &Path, plugin_root: &Path, runtime: Runtime, 
     ]);
     lines.join("\n")
 }
+
+#[cfg(test)]
+mod tests;

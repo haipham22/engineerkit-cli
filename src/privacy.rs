@@ -5,6 +5,9 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Instant;
 
+mod bash_paths;
+use bash_paths::{command_paths, is_ek_command};
+
 const APPROVED_PREFIX: &str = "APPROVED:";
 const PATH_FIELDS: &[&str] = &["file", "dir", "file_path", "path", "source", "destination"];
 const LIST_FIELDS: &[&str] = &["files", "dirs", "paths"];
@@ -33,16 +36,6 @@ fn privacy_regexes() -> &'static [Regex] {
         [r"^\.env$", r"^\.env\.", r"\.env$", r"/\.env\.", r"(?i)credentials", r"(?i)secrets?\.ya?ml$", r"\.pem$", r"\.key$", r"id_rsa", r"id_ed25519"]
             .iter().map(|p| Regex::new(p).unwrap()).collect()
     })
-}
-
-fn bash_regexes() -> &'static (Regex, Regex, Regex, Regex) {
-    static RX: OnceLock<(Regex, Regex, Regex, Regex)> = OnceLock::new();
-    RX.get_or_init(|| (
-        Regex::new(r"APPROVED:\S+").unwrap(),
-        Regex::new(r"\.env\S*").unwrap(),
-        Regex::new(r"\w+=\S*\.env\S*").unwrap(),
-        Regex::new(r"\$\([^)]*?(\.env\S*)[^)]*\)").unwrap(),
-    ))
 }
 
 fn is_safe_file(clean_path: &str) -> bool {
@@ -87,24 +80,7 @@ fn extract_tool_paths(tool_input: &Value) -> Vec<String> {
         if let Some(s) = obj.get(field).and_then(Value::as_str).filter(|s| !s.is_empty()) { paths.push(s.to_string()); }
     }
     if let Some(cmd) = obj.get("command").and_then(Value::as_str) {
-        let (rx_app, rx_env, rx_assign, rx_subst) = bash_regexes();
-        let approved: Vec<String> = rx_app.find_iter(cmd).map(|m| m.as_str().to_string()).collect();
-        if !approved.is_empty() {
-            paths.extend(approved);
-        } else {
-            paths.extend(rx_env.find_iter(cmd).map(|m| m.as_str().to_string()));
-            if cmd.trim_start().starts_with("ek ") || cmd.contains("/ek ") {
-                paths.extend(cmd.split_whitespace().skip(2).filter(|t| !t.starts_with('-')).map(|t| t.split(':').next().unwrap_or(t).to_string()));
-            }
-            for m in rx_assign.find_iter(cmd) {
-                if let Some((_, val)) = m.as_str().split_once('=') {
-                    if !val.is_empty() { paths.push(val.to_string()); }
-                }
-            }
-            for cap in rx_subst.captures_iter(cmd) {
-                if let Some(m) = cap.get(1) { paths.push(m.as_str().to_string()); }
-            }
-        }
+        paths.extend(command_paths(cmd));
     }
     paths
 }
@@ -137,7 +113,7 @@ pub fn format_claude_block_message(file_path: &str) -> String {
 }
 
 pub fn check_mcp_privacy_violation(ev: &NormalizedEvent, cfg: &Value) -> Option<String> {
-    if !adapter::is_hook_enabled(cfg, "privacy-block") || cfg.get("privacyBlock").and_then(Value::as_bool) == Some(false) { return None; }
+    if !privacy_enabled(cfg) { return None; }
     extract_mcp_paths(&ev.tool_input).into_iter().find(|p| is_privacy_sensitive(p) && !has_approval_prefix(p))
 }
 
@@ -157,29 +133,34 @@ pub fn run_mcp_privacy_guard(payload: &Value, t0: Instant) -> i32 {
     else { crate::audit::record_hook_event("mcp_file_privacy_guard.py", &ev, "PreToolUse", "allow", None, t0); 0 }
 }
 
-pub fn evaluate_privacy_block(ev: &NormalizedEvent, cfg: &Value) -> Option<(String, bool)> {
-    if !adapter::is_hook_enabled(cfg, "privacy-block") || cfg.get("privacyBlock").and_then(Value::as_bool) == Some(false) { return None; }
-    let cmd = ev.tool_input.get("command").and_then(Value::as_str).unwrap_or("").trim_start();
-    let is_plain_bash = ev.tool_name == "Bash" && !(cmd.starts_with("ek ") || cmd.contains("/ek "));
-    for path in extract_tool_paths(&ev.tool_input) {
-        if !is_privacy_sensitive(&path) { continue; }
-        if has_approval_prefix(&path) {
-            let stripped = path.strip_prefix(APPROVED_PREFIX).unwrap_or(&path);
-            if stripped.contains("..") || Path::new(stripped).is_absolute() {
-                eprintln!("{} Approved path is outside project: {stripped}", crate::cli_style::paint(crate::cli_style::YELLOW, "WARN:"));
-            }
-            let base = stripped.replace('\\', "/");
-            let ok = if crate::cli_style::use_color() { crate::cli_style::paint(crate::cli_style::GREEN, "✓") } else { "OK".to_string() };
-            eprintln!("{ok} Privacy: User-approved access to {}", base.rsplit('/').next().unwrap_or(stripped));
-            return None;
-        }
-        if is_plain_bash {
-            eprintln!("{} Bash command accesses sensitive file: {path}", crate::cli_style::paint(crate::cli_style::YELLOW, "WARN:"));
-            return None;
-        }
-        return Some((path, ev.runtime == Runtime::Antigravity));
+fn privacy_enabled(cfg: &Value) -> bool {
+    adapter::is_hook_enabled(cfg, "privacy-block") && cfg.get("privacyBlock").and_then(Value::as_bool) != Some(false)
+}
+
+fn log_user_approved(path: &str) {
+    let stripped = path.strip_prefix(APPROVED_PREFIX).unwrap_or(path);
+    if stripped.contains("..") || Path::new(stripped).is_absolute() {
+        eprintln!("{} Approved path is outside project: {stripped}", crate::cli_style::paint(crate::cli_style::YELLOW, "WARN:"));
     }
-    None
+    let base = stripped.replace('\\', "/");
+    let ok = if crate::cli_style::use_color() { crate::cli_style::paint(crate::cli_style::GREEN, "✓") } else { "OK".to_string() };
+    eprintln!("{ok} Privacy: User-approved access to {}", base.rsplit('/').next().unwrap_or(stripped));
+}
+
+pub fn evaluate_privacy_block(ev: &NormalizedEvent, cfg: &Value) -> Option<(String, bool)> {
+    if !privacy_enabled(cfg) { return None; }
+    let cmd = ev.tool_input.get("command").and_then(Value::as_str).unwrap_or("");
+    let is_plain_bash = ev.tool_name == "Bash" && !is_ek_command(cmd);
+    let path = extract_tool_paths(&ev.tool_input).into_iter().find(|p| is_privacy_sensitive(p))?;
+    if has_approval_prefix(&path) {
+        log_user_approved(&path);
+        return None;
+    }
+    if is_plain_bash {
+        eprintln!("{} Bash command accesses sensitive file: {path}", crate::cli_style::paint(crate::cli_style::YELLOW, "WARN:"));
+        return None;
+    }
+    Some((path, ev.runtime == Runtime::Antigravity))
 }
 
 pub fn run_privacy_block(payload: &Value, t0: Instant) -> i32 {
@@ -198,3 +179,6 @@ pub fn run_privacy_block(payload: &Value, t0: Instant) -> i32 {
     if ev.runtime == Runtime::Antigravity { adapter::emit_allow(&ev, "privacy_block.py", "PreToolUse", false, t0) }
     else { crate::audit::record_hook_event("privacy_block.py", &ev, "PreToolUse", "allow", None, t0); 0 }
 }
+
+#[cfg(test)]
+mod tests;

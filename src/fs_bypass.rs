@@ -122,3 +122,6 @@ pub fn consume_native_prefix_quota(session_id: &str) -> bool {
     let _ = fs::write(path, Value::Object(store).to_string());
     true
 }
+
+#[cfg(test)]
+mod tests;

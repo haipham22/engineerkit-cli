@@ -75,33 +75,48 @@ pub fn redact_command(command: &str) -> String {
     truncate_chars(&text, MAX_CMD_CHARS)
 }
 
+/// Shell quoting/escape tracker for a byte-wise scan.
+#[derive(Default)]
+struct QuoteState {
+    in_sq: bool,
+    in_dq: bool,
+    esc: bool,
+}
+
+impl QuoteState {
+    /// Advances the state by one byte; true when `ch` is an unquoted, unescaped byte.
+    fn step(&mut self, ch: u8) -> bool {
+        if self.esc {
+            self.esc = false;
+            return false;
+        }
+        match ch {
+            b'\\' if !self.in_sq => self.esc = true,
+            b'\'' if !self.in_dq => self.in_sq = !self.in_sq,
+            b'"' if !self.in_sq => self.in_dq = !self.in_dq,
+            _ => return !self.in_sq && !self.in_dq,
+        }
+        false
+    }
+}
+
 fn scan_shell_flags(cmd: &str) -> (bool, bool, bool) {
     let bytes = cmd.as_bytes();
-    let (mut in_sq, mut in_dq, mut esc) = (false, false, false);
+    let mut quotes = QuoteState::default();
     let (mut has_pipe, mut has_chain, mut has_redir) = (false, false, false);
     let mut i = 0;
     while i < bytes.len() {
         let ch = bytes[i];
-        if esc {
-            esc = false;
-        } else if ch == b'\\' && !in_sq {
-            esc = true;
-        } else if ch == b'\'' && !in_dq {
-            in_sq = !in_sq;
-        } else if ch == b'"' && !in_sq {
-            in_dq = !in_dq;
-        } else if !in_sq && !in_dq {
-            if ch == b'|' {
-                if i + 1 < bytes.len() && bytes[i + 1] == b'|' {
+        if quotes.step(ch) {
+            match ch {
+                b'|' if bytes.get(i + 1) == Some(&b'|') => {
                     has_chain = true;
                     i += 1;
-                } else {
-                    has_pipe = true;
                 }
-            } else if matches!(ch, b'&' | b';' | b'\n') {
-                has_chain = true;
-            } else if matches!(ch, b'>' | b'<') {
-                has_redir = true;
+                b'|' => has_pipe = true,
+                b'&' | b';' | b'\n' => has_chain = true,
+                b'>' | b'<' => has_redir = true,
+                _ => {}
             }
         }
         i += 1;
@@ -162,3 +177,6 @@ pub fn record_command_event(session_id: &str, runtime: &str, command: &str, wall
     });
     append_jsonl("command-events.jsonl", &row);
 }
+
+#[cfg(test)]
+mod tests;

@@ -7,12 +7,14 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Instant;
 
+mod classify;
+use classify::classify_call;
+
 const CALLER_ERROR_MARKERS: &[&str] = &[
     "invalid arguments", "invalid max_chars", "invalid start_line", "invalid end_line",
     "invalid outline", "invalid raw", "invalid context", "blocked sensitive",
     "no such file", "enoent", "ask the user for permission",
 ];
-const HUB_SERVERS: &[&str] = &["engineerkit_ek", "ek", "engineerkit_mcp-tool-hub", "mcp-tool-hub"];
 
 fn sanitize_id(raw: &str, fallback: &str) -> String {
     let src = if raw.is_empty() { fallback } else { raw };
@@ -36,51 +38,6 @@ fn pending_path(session_id: &str, call_id: &str) -> PathBuf {
 
 fn state_file(filename: &str) -> PathBuf {
     env::var("EK_FILE_METRICS_DIR").ok().filter(|s| !s.is_empty()).map(PathBuf::from).unwrap_or_else(env::temp_dir).join(filename)
-}
-
-fn flat_fs_canonical(tool: &str) -> Option<&'static str> {
-    match tool {
-        "read" => Some("read_text_file"), "ls" => Some("list_directory"), "grep" => Some("grep_files"),
-        "patch" => Some("patch_anchor"), "patch_json" => Some("patch_json"), "replace" => Some("replace_in_files"),
-        "edit" => Some("edit_file"), "write" => Some("write_file"), "rm" | "delete" => Some("delete_file"), _ => None,
-    }
-}
-
-fn classify_call(tool_call: Option<&Value>) -> (&'static str, String, usize, Option<String>) {
-    let tc = tool_call.and_then(Value::as_object);
-    let raw_name = tc.and_then(|t| t.get("name")).and_then(Value::as_str).unwrap_or("");
-    let args = tc.and_then(|t| t.get("args")).and_then(Value::as_object);
-    if matches!(raw_name, "read_file" | "write_file" | "edit_file") {
-        return ("agy-native", raw_name.to_string(), 1, None);
-    }
-    if raw_name == "run_command" {
-        let cmd = args.and_then(|a| a.get("CommandLine")).and_then(Value::as_str).unwrap_or("").to_string();
-        return ("agy-cmd", "run_command".to_string(), 1, Some(cmd));
-    }
-    if raw_name == "call_mcp_tool" {
-        let srv_name = args.and_then(|a| a.get("ServerName")).and_then(Value::as_str).unwrap_or("");
-        let tool_name = args.and_then(|a| a.get("ToolName")).and_then(Value::as_str).unwrap_or("");
-        let hub_args = args.and_then(|a| a.get("Arguments")).and_then(Value::as_object);
-        if HUB_SERVERS.contains(&srv_name) {
-            if let Some(mapped) = flat_fs_canonical(tool_name) {
-                let flist = hub_args.and_then(|h| h.get("files").or_else(|| h.get("dirs")).or_else(|| h.get("paths"))).and_then(Value::as_array);
-                let count = flist.map(Vec::len).filter(|&n| n > 0).unwrap_or(1);
-                let canon = if tool_name == "read" && hub_args.and_then(|h| h.get("files")).is_some_and(Value::is_array) {
-                    "read_multiple_files"
-                } else {
-                    mapped
-                };
-                return ("agy-hub-fs", canon.to_string(), count, None);
-            }
-        }
-        let server = hub_args.and_then(|h| h.get("server")).and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or(srv_name);
-        let tool = hub_args.and_then(|h| h.get("tool")).and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or(if tool_name.is_empty() { raw_name } else { tool_name });
-        let inner = hub_args.and_then(|h| h.get("arguments")).and_then(Value::as_object).or(hub_args);
-        let count = inner.and_then(|i| i.get("paths")).and_then(Value::as_array).map(Vec::len).filter(|&n| n > 0).unwrap_or(1);
-        let channel = if server == "filesystem" { "agy-hub-fs" } else { "agy-mcp-other" };
-        return (channel, tool.to_string(), count, None);
-    }
-    ("other", raw_name.to_string(), 1, None)
 }
 
 fn is_server_fault(err_val: Option<&Value>) -> bool {
@@ -193,3 +150,6 @@ pub fn run_combined_pre_mcp(payload: &Value, t0: Instant) -> i32 {
     }
     adapter::emit_allow(&ev, "mcp_file_privacy_guard.py", "PreToolUse", false, t0)
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,4 +1,4 @@
-use crate::adapter::{self, Runtime};
+use crate::adapter::{self, NormalizedEvent, Runtime};
 use crate::audit;
 use crate::dev_rules;
 use crate::fs_router::{self, FsRouteOutcome};
@@ -41,61 +41,76 @@ pub fn run_user_prompt(payload: &Value, t0: Instant) -> i32 {
     dev_rules::run_pre_invocation(payload, t0)
 }
 
-pub fn run_pre_tool(payload: &Value, t0: Instant) -> i32 {
-    let ev = adapter::normalize_event(payload);
-    let cfg = adapter::load_config(&ev.cwd, ev.runtime);
-
-    if ev.runtime == Runtime::Antigravity {
-        let raw_tc = payload.get("toolCall").and_then(|t| t.get("name")).and_then(Value::as_str).unwrap_or("");
-        let is_mcp = raw_tc == "call_mcp_tool" || raw_tc.starts_with("mcp_");
-        let is_native_or_cmd = matches!(raw_tc, "read_file" | "write_file" | "edit_file" | "run_command");
-        if (is_mcp || is_native_or_cmd) && adapter::is_hook_enabled(&cfg, "ek-file-metrics-tap") {
-            metrics_tap::record_pre_tap_for(payload, &ev);
-        }
-        if is_mcp {
-            if let Some(path) = privacy::check_mcp_privacy_violation(&ev, &cfg) {
-                let reason = format!("Sensitive MCP file access requires user approval: {path}");
-                return adapter::emit_block(&ev, "mcp_file_privacy_guard.py", "PreToolUse", &reason, "ask", t0);
-            }
-            return adapter::emit_allow(&ev, "pre-tool", "PreToolUse", true, t0);
-        }
-        if !is_native_or_cmd {
-            return adapter::emit_allow(&ev, "pre-tool", "PreToolUse", true, t0);
-        }
-        if let Some(msg) = scout_block::evaluate_scout_block(&ev, &cfg) {
-            return adapter::emit_block(&ev, "scout_block.py", "PreToolUse", &msg, "deny", t0);
-        }
-        if let Some((path, _)) = privacy::evaluate_privacy_block(&ev, &cfg) {
-            let reason = format!("Sensitive file access requires user approval: {path} (may contain API keys, passwords, or tokens).");
-            return adapter::emit_block(&ev, "privacy_block.py", "PreToolUse", &reason, "ask", t0);
-        }
-        let mut write_notices = Vec::new();
-        if matches!(ev.tool_name.as_str(), "Write" | "Edit" | "MultiEdit") {
-            match write_guards::evaluate_pre_write(&ev, &cfg) {
-                Ok(ctxs) => write_notices = ctxs,
-                Err((hook, msg)) => return adapter::emit_block(&ev, hook, "PreToolUse", &msg, "deny", t0),
-            }
-        }
-        return match fs_router::evaluate_fs_router(payload, &ev, &cfg) {
-            FsRouteOutcome::Block(msg) => adapter::emit_block(&ev, "ek-mcp-fs-router.py", "PreToolUse", &msg, "deny", t0),
-            FsRouteOutcome::OverwritePath(full) => {
-                if !write_notices.is_empty() {
-                    let _ = notice_flush::queue_notice(&ev, &write_notices.join("\n\n"));
-                }
-                audit::record_hook_event("pre-tool", &ev, "PreToolUse", "allow", None, t0);
-                println!("{}", json!({"decision": "allow", "overwrite": {"Path": full}}));
-                0
-            }
-            FsRouteOutcome::Allow => {
-                let joined = (!write_notices.is_empty()).then(|| write_notices.join("\n\n"));
-                adapter::emit_allow_ctx(&ev, "pre-tool", "PreToolUse", joined.as_deref(), t0)
-            }
-        };
+fn agy_mcp_privacy(ev: &NormalizedEvent, cfg: &Value, t0: Instant) -> i32 {
+    if let Some(path) = privacy::check_mcp_privacy_violation(ev, cfg) {
+        let reason = format!("Sensitive MCP file access requires user approval: {path}");
+        return adapter::emit_block(ev, "mcp_file_privacy_guard.py", "PreToolUse", &reason, "ask", t0);
     }
+    adapter::emit_allow(ev, "pre-tool", "PreToolUse", true, t0)
+}
 
+fn agy_guard_block(ev: &NormalizedEvent, cfg: &Value, t0: Instant) -> Option<i32> {
+    if let Some(msg) = scout_block::evaluate_scout_block(ev, cfg) {
+        return Some(adapter::emit_block(ev, "scout_block.py", "PreToolUse", &msg, "deny", t0));
+    }
+    let (path, _) = privacy::evaluate_privacy_block(ev, cfg)?;
+    let reason = format!("Sensitive file access requires user approval: {path} (may contain API keys, passwords, or tokens).");
+    Some(adapter::emit_block(ev, "privacy_block.py", "PreToolUse", &reason, "ask", t0))
+}
+
+fn agy_route(payload: &Value, ev: &NormalizedEvent, cfg: &Value, write_notices: &[String], t0: Instant) -> i32 {
+    match fs_router::evaluate_fs_router(payload, ev, cfg) {
+        FsRouteOutcome::Block(msg) => adapter::emit_block(ev, "ek-mcp-fs-router.py", "PreToolUse", &msg, "deny", t0),
+        FsRouteOutcome::OverwritePath(full) => {
+            if !write_notices.is_empty() {
+                let _ = notice_flush::queue_notice(ev, &write_notices.join("\n\n"));
+            }
+            audit::record_hook_event("pre-tool", ev, "PreToolUse", "allow", None, t0);
+            println!("{}", json!({"decision": "allow", "overwrite": {"Path": full}}));
+            0
+        }
+        FsRouteOutcome::Allow => {
+            let joined = (!write_notices.is_empty()).then(|| write_notices.join("\n\n"));
+            adapter::emit_allow_ctx(ev, "pre-tool", "PreToolUse", joined.as_deref(), t0)
+        }
+    }
+}
+
+fn run_pre_tool_agy(payload: &Value, ev: &NormalizedEvent, cfg: &Value, t0: Instant) -> i32 {
+    let raw_tc = payload.get("toolCall").and_then(|t| t.get("name")).and_then(Value::as_str).unwrap_or("");
+    let is_mcp = raw_tc == "call_mcp_tool" || raw_tc.starts_with("mcp_");
+    let is_native_or_cmd = matches!(raw_tc, "read_file" | "write_file" | "edit_file" | "run_command");
+    if (is_mcp || is_native_or_cmd) && adapter::is_hook_enabled(cfg, "ek-file-metrics-tap") {
+        metrics_tap::record_pre_tap_for(payload, ev);
+    }
+    if is_mcp { return agy_mcp_privacy(ev, cfg, t0); }
+    if !is_native_or_cmd { return adapter::emit_allow(ev, "pre-tool", "PreToolUse", true, t0); }
+    if let Some(code) = agy_guard_block(ev, cfg, t0) { return code; }
+    let mut write_notices = Vec::new();
+    if matches!(ev.tool_name.as_str(), "Write" | "Edit" | "MultiEdit") {
+        match write_guards::evaluate_pre_write(ev, cfg) {
+            Ok(ctxs) => write_notices = ctxs,
+            Err((hook, msg)) => return adapter::emit_block(ev, hook, "PreToolUse", &msg, "deny", t0),
+        }
+    }
+    agy_route(payload, ev, cfg, &write_notices, t0)
+}
+
+fn claude_guard_block(payload: &Value, ev: &NormalizedEvent, cfg: &Value, t0: Instant) -> Option<i32> {
+    let guarded = matches!(ev.tool_name.as_str(), "Bash" | "Glob" | "Grep" | "Read" | "Edit" | "Write")
+        && payload.get("tool_input").is_some_and(Value::is_object);
+    if !guarded { return None; }
+    if let Some(msg) = scout_block::evaluate_scout_block(ev, cfg) {
+        return Some(adapter::emit_block(ev, "scout_block.py", "PreToolUse", &msg, "deny", t0));
+    }
+    let (path, _) = privacy::evaluate_privacy_block(ev, cfg)?;
+    Some(adapter::emit_block(ev, "privacy_block.py", "PreToolUse", &privacy::format_claude_block_message(&path), "deny", t0))
+}
+
+fn run_pre_tool_claude(payload: &Value, ev: &NormalizedEvent, cfg: &Value, t0: Instant) -> i32 {
     if payload.is_null() {
-        if adapter::is_hook_enabled(&cfg, "scout-block") {
-            return adapter::emit_block(&ev, "scout_block.py", "PreToolUse", "ERROR: Empty input", "deny", t0);
+        if adapter::is_hook_enabled(cfg, "scout-block") {
+            return adapter::emit_block(ev, "scout_block.py", "PreToolUse", "ERROR: Empty input", "deny", t0);
         }
         return 0;
     }
@@ -105,27 +120,29 @@ pub fn run_pre_tool(payload: &Value, t0: Instant) -> i32 {
     if is_claude_mcp_file_tool(&ev.tool_name) {
         return privacy::run_mcp_privacy_guard(payload, t0);
     }
-    if matches!(ev.tool_name.as_str(), "Bash" | "Glob" | "Grep" | "Read" | "Edit" | "Write")
-        && payload.get("tool_input").is_some_and(Value::is_object)
-    {
-        if let Some(msg) = scout_block::evaluate_scout_block(&ev, &cfg) {
-            return adapter::emit_block(&ev, "scout_block.py", "PreToolUse", &msg, "deny", t0);
-        }
-        if let Some((path, _)) = privacy::evaluate_privacy_block(&ev, &cfg) {
-            return adapter::emit_block(&ev, "privacy_block.py", "PreToolUse", &privacy::format_claude_block_message(&path), "deny", t0);
-        }
+    if let Some(code) = claude_guard_block(payload, ev, cfg, t0) {
+        return code;
     }
     if matches!(ev.tool_name.as_str(), "Write" | "Edit" | "MultiEdit") {
-        return match write_guards::evaluate_pre_write(&ev, &cfg) {
+        return match write_guards::evaluate_pre_write(ev, cfg) {
             Ok(ctxs) => {
                 let joined = (!ctxs.is_empty()).then(|| ctxs.join("\n\n"));
-                adapter::emit_allow_ctx(&ev, "pre-tool", "PreToolUse", joined.as_deref(), t0)
+                adapter::emit_allow_ctx(ev, "pre-tool", "PreToolUse", joined.as_deref(), t0)
             }
-            Err((hook, msg)) => adapter::emit_block(&ev, hook, "PreToolUse", &msg, "deny", t0),
+            Err((hook, msg)) => adapter::emit_block(ev, hook, "PreToolUse", &msg, "deny", t0),
         };
     }
-    audit::record_hook_event("pre-tool", &ev, "PreToolUse", "allow", None, t0);
+    audit::record_hook_event("pre-tool", ev, "PreToolUse", "allow", None, t0);
     0
+}
+
+pub fn run_pre_tool(payload: &Value, t0: Instant) -> i32 {
+    let ev = adapter::normalize_event(payload);
+    let cfg = adapter::load_config(&ev.cwd, ev.runtime);
+    if ev.runtime == Runtime::Antigravity {
+        return run_pre_tool_agy(payload, &ev, &cfg, t0);
+    }
+    run_pre_tool_claude(payload, &ev, &cfg, t0)
 }
 
 pub fn run_post_tool(payload: &Value, t0: Instant) -> i32 {
@@ -176,3 +193,6 @@ pub fn run_post_invocation(payload: &Value, t0: Instant) -> i32 {
     }
     0
 }
+
+#[cfg(test)]
+mod tests;

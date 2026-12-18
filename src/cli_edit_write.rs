@@ -1,18 +1,18 @@
 use crate::cli_output::{check_cli_privacy, record_cli_metric};
-use crate::cli_patch::validate_syntax;
+use crate::cli_patch::{fail, validate_syntax};
 use crate::cli_diff::{claude_header, claude_stat, DOT_GREEN, PLUS_FG};
-use crate::cli_style::{badge, consume_display_flag, fmt_bytes, fmt_path, paint, sep_dot, tip_line, use_color, use_diff, B_CYAN, BOLD, CYAN, DIM, GREEN, RED};
-use crate::fs_paths::has_binary_ext;
-use crate::privacy;
+use crate::cli_style::{consume_display_flag, fmt_bytes, paint, sep_dot, tip_line, use_diff, BOLD};
 use crate::user_diff;
-use crate::scout_match::DEFAULT_PATTERNS;
-use crate::write_helpers::glob_regex;
-use regex::Regex;
 use serde_json::Value;
 use std::fs;
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
+
+mod replace;
+pub use replace::run_cli_replace;
+
+const EDIT_USAGE: &str = "Usage: ek edit <file> --old '<old>' --new '<new>' [--diff|--no-diff] [--color|--no-color] | --json-stdin <<'EOF'";
 
 fn read_stdin_raw() -> String { let mut s = String::new(); let _ = io::stdin().read_to_string(&mut s); s }
 
@@ -58,130 +58,98 @@ pub fn run_cli_write(args: &[String]) -> i32 {
     0
 }
 
+#[derive(Default)]
+struct EditArgs { file: Option<String>, olds: Vec<String>, news: Vec<String>, json_stdin: bool }
+
+/// Err(code) means exit immediately with that code (0 after --help).
+fn parse_edit_args(args: &[String]) -> Result<EditArgs, i32> {
+    let mut a = EditArgs::default();
+    let mut i = 0usize;
+    while i < args.len() {
+        let has_val = i + 1 < args.len();
+        match args[i].as_str() {
+            "--old" | "--old-text" if has_val => { a.olds.push(args[i + 1].clone()); i += 2; }
+            "--new" | "--new-text" if has_val => { a.news.push(args[i + 1].clone()); i += 2; }
+            "--json-stdin" | "--spec-stdin" => { a.json_stdin = true; i += 1; }
+            tok if consume_display_flag(tok) => i += 1,
+            "-h" | "--help" => { println!("{EDIT_USAGE}"); return Err(0); }
+            tok if !tok.starts_with('-') && a.file.is_none() => { a.file = Some(tok.to_string()); i += 1; }
+            _ => i += 1,
+        }
+    }
+    Ok(a)
+}
+
+/// First of two alias keys (snake_case, camelCase) as a string.
+fn json_str<'a>(v: &'a Value, key: &str, alias: &str) -> Option<&'a str> {
+    v.get(key).or_else(|| v.get(alias)).and_then(Value::as_str)
+}
+
+fn edits_from_json(raw: &str) -> Result<Vec<(String, String)>, i32> {
+    let Ok(v) = serde_json::from_str::<Value>(raw) else { return fail(2, "invalid JSON on stdin") };
+    if let Some(arr) = v.get("edits").and_then(Value::as_array) {
+        return Ok(arr.iter().filter_map(|e| Some((
+            json_str(e, "old_text", "oldText")?.to_string(),
+            json_str(e, "new_text", "newText")?.to_string(),
+        ))).collect());
+    }
+    let Some(o) = json_str(&v, "old_text", "oldText") else { return fail(2, "missing old_text") };
+    Ok(vec![(o.to_string(), json_str(&v, "new_text", "newText").unwrap_or("").to_string())])
+}
+
+fn collect_edits(a: EditArgs) -> Result<Vec<(String, String)>, i32> {
+    if a.json_stdin { return edits_from_json(&read_stdin_raw()); }
+    if a.olds.is_empty() || a.olds.len() != a.news.len() {
+        return fail(2, format!("ek edit requires matching --old and --new pairs (got {} --old, {} --new)", a.olds.len(), a.news.len()));
+    }
+    Ok(a.olds.into_iter().zip(a.news).collect())
+}
+
+#[derive(Default)]
+struct EditStats { added: usize, removed: usize, max_old_l: usize }
+
+fn apply_edits(content: &mut String, edits: &[(String, String)], fpath: &str) -> Result<EditStats, i32> {
+    let mut st = EditStats::default();
+    for (o, n) in edits {
+        if !content.contains(o.as_str()) { return fail(1, format!("old_text not found in {fpath}")); }
+        let ol = o.lines().count().max(1);
+        st.max_old_l = st.max_old_l.max(ol);
+        st.removed += ol;
+        st.added += n.lines().count();
+        *content = content.replacen(o.as_str(), n.as_str(), 1);
+    }
+    Ok(st)
+}
+
+fn edit_tip(fpath: &str, max_old_l: usize) -> Option<String> {
+    if fpath.to_lowercase().ends_with(".json") { return Some(tip_line("prefer `ek patch-json <file> --set k=v` for JSON edits")); }
+    (max_old_l >= 8).then(|| tip_line(&format!("old_text was {max_old_l}L - prefer `ek patch` for >=8L blocks")))
+}
+
+fn edit_file(mut a: EditArgs, t0: Instant) -> Result<(), i32> {
+    let Some(raw_f) = a.file.take() else { return fail(2, "ek edit requires <file>") };
+    let fpath = check_cli_privacy(&raw_f).or_else(|m| fail(2, m))?;
+    let mut content = fs::read_to_string(fpath).or_else(|e| fail(1, format!("{fpath}: {e}")))?;
+    let orig_len = content.len();
+    let edits = collect_edits(a)?;
+    let orig_content = (use_diff() || user_diff::is_queue_active()).then(|| content.clone());
+    let st = apply_edits(&mut content, &edits, fpath)?;
+    validate_syntax(fpath, &content).or_else(|e| fail(1, e))?;
+    fs::write(fpath, &content).or_else(|e| fail(1, format!("write {fpath}: {e}")))?;
+    let mut receipt = claude_header(DOT_GREEN, "Update", fpath, &claude_stat(st.added, st.removed));
+    if let Some(ref before) = orig_content {
+        user_diff::record_edit_diff("Update", fpath, &user_diff::plain_stat(st.added, st.removed), before, &content);
+    }
+    if let Some(tip) = edit_tip(fpath, st.max_old_l) { receipt.push_str(&format!("\n{tip}")); }
+    record_cli_metric("edit_file", orig_len, receipt.len(), t0.elapsed().as_secs_f64() * 1000.0, false, Some(st.max_old_l));
+    println!("{receipt}");
+    Ok(())
+}
+
 pub fn run_cli_edit(args: &[String]) -> i32 {
     let t0 = Instant::now();
-    let (mut file, mut olds, mut news, mut json_stdin, mut i) = (None::<String>, Vec::new(), Vec::new(), false, 0usize);
-    while i < args.len() {
-        match args[i].as_str() {
-            "--old" | "--old-text" if i + 1 < args.len() => { olds.push(args[i + 1].clone()); i += 2; }
-            "--new" | "--new-text" if i + 1 < args.len() => { news.push(args[i + 1].clone()); i += 2; }
-            "--json-stdin" | "--spec-stdin" => { json_stdin = true; i += 1; }
-            tok if consume_display_flag(tok) => { i += 1; }
-            "-h" | "--help" => { println!("Usage: ek edit <file> --old '<old>' --new '<new>' [--diff|--no-diff] [--color|--no-color] | --json-stdin <<'EOF'"); return 0; }
-            tok if !tok.starts_with('-') && file.is_none() => { file = Some(tok.to_string()); i += 1; }
-            _ => { i += 1; }
-        }
-    }
-    let Some(raw_f) = file else { eprintln!("error: ek edit requires <file>"); return 2 };
-    let fpath = match check_cli_privacy(&raw_f) { Ok(p) => p, Err(m) => { eprintln!("error: {m}"); return 2; } };
-    let mut content = match fs::read_to_string(fpath) { Ok(s) => s, Err(e) => { eprintln!("error: {fpath}: {e}"); return 1; } };
-    let orig_len = content.len();
-    let edits: Vec<(String, String)> = if json_stdin {
-        let Ok(v) = serde_json::from_str::<Value>(&read_stdin_raw()) else { eprintln!("error: invalid JSON on stdin"); return 2 };
-        if let Some(arr) = v.get("edits").and_then(Value::as_array) {
-            arr.iter().filter_map(|e| Some((
-                e.get("old_text").or_else(|| e.get("oldText"))?.as_str()?.to_string(),
-                e.get("new_text").or_else(|| e.get("newText"))?.as_str()?.to_string(),
-            ))).collect()
-        } else {
-            let Some(o) = v.get("old_text").or_else(|| v.get("oldText")).and_then(Value::as_str) else { eprintln!("error: missing old_text"); return 2 };
-            vec![(o.to_string(), v.get("new_text").or_else(|| v.get("newText")).and_then(Value::as_str).unwrap_or("").to_string())]
-        }
-    } else {
-        if olds.is_empty() || olds.len() != news.len() {
-            eprintln!("error: ek edit requires matching --old and --new pairs (got {} --old, {} --new)", olds.len(), news.len());
-            return 2;
-        }
-        olds.into_iter().zip(news).collect()
-    };
-    let orig_content = if use_diff() || user_diff::is_queue_active() { Some(content.clone()) } else { None };
-    let (mut added, mut removed, mut max_old_l) = (0usize, 0usize, 0usize);
-    for (o, n) in &edits {
-        if !content.contains(o.as_str()) { eprintln!("error: old_text not found in {fpath}"); return 1; }
-        let ol = o.lines().count().max(1);
-        max_old_l = max_old_l.max(ol);
-        removed += ol;
-        added += n.lines().count();
-        content = content.replacen(o.as_str(), n.as_str(), 1);
-    }
-    if let Err(e) = validate_syntax(fpath, &content) { eprintln!("error: {e}"); return 1; }
-    if let Err(e) = fs::write(fpath, &content) { eprintln!("error: write {fpath}: {e}"); return 1; }
-    let mut receipt = claude_header(DOT_GREEN, "Update", fpath, &claude_stat(added, removed));
-    if let Some(ref before) = orig_content {
-        user_diff::record_edit_diff("Update", fpath, &user_diff::plain_stat(added, removed), before, &content);
-    }
-    if fpath.to_lowercase().ends_with(".json") {
-        receipt.push_str(&format!("\n{}", tip_line("prefer `ek patch-json <file> --set k=v` for JSON edits")));
-    } else if max_old_l >= 8 {
-        receipt.push_str(&format!("\n{}", tip_line(&format!("old_text was {max_old_l}L - prefer `ek patch` for >=8L blocks"))));
-    }
-    record_cli_metric("edit_file", orig_len, receipt.len(), t0.elapsed().as_secs_f64() * 1000.0, false, Some(max_old_l));
-    println!("{receipt}");
-    0
+    parse_edit_args(args).and_then(|a| edit_file(a, t0)).map_or_else(|code| code, |()| 0)
 }
 
-fn collect_targets(cur: &Path, base: &Path, glob_rx: Option<&Regex>, out: &mut Vec<PathBuf>) {
-    if cur.is_file() { out.push(cur.to_path_buf()); return; }
-    let Ok(rd) = fs::read_dir(cur) else { return };
-    for e in rd.flatten() {
-        let p = e.path();
-        let Some(name) = p.file_name().and_then(|n| n.to_str()) else { continue };
-        if p.is_dir() {
-            if !DEFAULT_PATTERNS.contains(&name) { collect_targets(&p, base, glob_rx, out); }
-        } else if p.is_file() && !has_binary_ext(name) && !privacy::is_privacy_sensitive(name) {
-            if let Some(grx) = glob_rx {
-                let rel = p.strip_prefix(base).unwrap_or(&p).to_string_lossy().replace('\\', "/");
-                if !grx.is_match(name) && !grx.is_match(&rel) { continue; }
-            }
-            out.push(p);
-        }
-    }
-}
-
-pub fn run_cli_replace(args: &[String]) -> i32 {
-    let t0 = Instant::now();
-    let (mut pat, mut rep, mut paths, mut glob_pat, mut use_rx, mut dry_run, mut i) = (None::<String>, None::<String>, Vec::new(), None::<String>, false, false, 0usize);
-    while i < args.len() {
-        match args[i].as_str() {
-            "-g" | "--glob" if i + 1 < args.len() => { glob_pat = Some(args[i + 1].clone()); i += 2; }
-            "-E" | "--regex" => { use_rx = true; i += 1; }
-            "--dry-run" => { dry_run = true; i += 1; }
-            tok if consume_display_flag(tok) => { i += 1; }
-            "-h" | "--help" => { println!("Usage: ek replace <pattern> <replacement> [dir_or_files...] [-g <glob>] [-E] [--dry-run]"); return 0; }
-            tok if !tok.starts_with('-') => {
-                if pat.is_none() { pat = Some(tok.to_string()); } else if rep.is_none() { rep = Some(tok.to_string()); } else { paths.push(tok.to_string()); }
-                i += 1;
-            }
-            _ => { i += 1; }
-        }
-    }
-    let (Some(p_str), Some(r_str)) = (pat, rep) else { eprintln!("error: ek replace requires <pattern> <replacement>"); return 2 };
-    if paths.is_empty() { paths.push(".".to_string()); }
-    let rx = if use_rx { match Regex::new(&p_str) { Ok(r) => r, Err(e) => { eprintln!("error: invalid regex: {e}"); return 1; } } } else { Regex::new(&regex::escape(&p_str)).unwrap() };
-    let glob_rx = glob_pat.as_deref().and_then(glob_regex);
-    let mut files = Vec::new();
-    for raw_p in &paths { if let Ok(clean) = check_cli_privacy(raw_p) { let bp = Path::new(clean); collect_targets(bp, bp, glob_rx.as_ref(), &mut files); } }
-    let (mut total_hits, mut per_file) = (0usize, Vec::new());
-    for fp in files {
-        let Ok(orig) = fs::read_to_string(&fp) else { continue };
-        let hits = rx.find_iter(&orig).count();
-        if hits == 0 { continue; }
-        let fp_s = fp.to_string_lossy().into_owned();
-        if !dry_run {
-            let replaced = rx.replace_all(&orig, r_str.as_str()).into_owned();
-            if fs::write(&fp, replaced.as_bytes()).is_err() { continue; }
-            user_diff::record_edit_diff("Replace", &fp_s, &format!("{hits} replacement(s)"), &orig, &replaced);
-        }
-        total_hits += hits;
-        per_file.push((fp_s, hits));
-    }
-    let lbl = if dry_run { "DRY-RUN" } else { "REPLACE" };
-    let mut receipt = format!("{} {} replacement(s) across {} file(s)  ({} -> {})", badge(B_CYAN, "⇄", lbl), paint(GREEN, &total_hits.to_string()), per_file.len(), paint(RED, &format!("{p_str:?}")), paint(GREEN, &format!("{r_str:?}")));
-    let bullet = if use_color() { paint(CYAN, "•") } else { "-".to_string() };
-    for (f, h) in per_file.iter().take(5) { receipt.push_str(&format!("\n  {bullet} {} {}", fmt_path(f), paint(DIM, &format!("({h})")))); }
-    if per_file.len() > 5 { receipt.push_str(&format!("\n  {}", paint(DIM, &format!("... (+{} more files)", per_file.len() - 5)))); }
-    record_cli_metric("replace_in_files", 0, receipt.len(), t0.elapsed().as_secs_f64() * 1000.0, false, None);
-    println!("{receipt}");
-    0
-}
-
+#[cfg(test)]
+mod tests;

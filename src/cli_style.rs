@@ -127,3 +127,8 @@ pub fn fmt_bytes(bytes: usize) -> String {
         format!("{:.1}MB", (bytes as f64) / (1024.0 * 1024.0))
     }
 }
+
+#[cfg(test)]
+pub(crate) mod tests_support;
+#[cfg(test)]
+mod tests;

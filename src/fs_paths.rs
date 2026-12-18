@@ -77,7 +77,7 @@ pub fn resolve_in_roots(raw: &str, cwd: &Path, roots: &[PathBuf]) -> Option<Stri
         return None;
     }
     let exp = if let Some(rest) = raw.strip_prefix("~/") {
-        env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(env::temp_dir).join(rest)
+        home_dir().join(rest)
     } else if Path::new(raw).is_absolute() {
         PathBuf::from(raw)
     } else {
@@ -94,7 +94,7 @@ pub fn resolve_in_roots(raw: &str, cwd: &Path, roots: &[PathBuf]) -> Option<Stri
 
 fn expand_home(raw: &str) -> PathBuf {
     if let Some(rest) = raw.strip_prefix("~/") {
-        return env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(env::temp_dir).join(rest);
+        return home_dir().join(rest);
     }
     PathBuf::from(raw)
 }
@@ -115,48 +115,57 @@ fn clean_roots(items: &[String], skip_flags: bool) -> Vec<PathBuf> {
     out
 }
 
-pub fn discover_filesystem_roots() -> Vec<PathBuf> {
-    if let Ok(env_r) = env::var("EK_FS_ROOTS") {
-        let sep = if cfg!(windows) { ';' } else { ':' };
-        let parts: Vec<String> = env_r.split(sep).map(String::from).collect();
-        let found = clean_roots(&parts, false);
-        if !found.is_empty() {
-            return found;
-        }
-    }
-    let home = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(env::temp_dir);
-    let plugin_data = env::var("PLUGIN_DATA").ok().filter(|s| !s.is_empty());
-    let mut cands = Vec::new();
-    if let Ok(exp) = env::var("MCP_TOOL_HUB_CONFIG") {
-        if !exp.is_empty() {
-            let skip = plugin_data.as_ref().is_some_and(|pd| {
-                exp == Path::new(pd).join("mcp-tool-hub-servers.json").to_string_lossy() && !Path::new(&exp).exists()
-            });
-            if !skip {
-                cands.push(PathBuf::from(exp));
-            }
-        }
-    }
-    cands.push(home.join(".gemini/mcp-tool-hub-servers.json"));
-    cands.push(home.join(".claude/mcp-tool-hub-servers.json"));
-
-    for cfg_path in cands {
-        let Ok(raw) = fs::read_to_string(&cfg_path) else { continue };
-        let Ok(data) = serde_json::from_str::<Value>(&raw) else { continue };
-        if let Some(arr) = data.get("filesystemRoots").and_then(Value::as_array) {
-            let strs: Vec<String> = arr.iter().filter_map(Value::as_str).map(String::from).collect();
-            let found = clean_roots(&strs, false);
-            if !found.is_empty() { return found; }
-        }
-        if let Some(fs_cfg) = data.get("mcpServers").and_then(|m| m.get("filesystem")) {
-            for (key, skip) in [("roots", false), ("args", true)] {
-                if let Some(arr) = fs_cfg.get(key).and_then(Value::as_array) {
-                    let strs: Vec<String> = arr.iter().filter_map(Value::as_str).map(String::from).collect();
-                    let found = clean_roots(&strs, skip);
-                    if !found.is_empty() { return found; }
-                }
-            }
-        }
-    }
-    Vec::new()
+fn home_dir() -> PathBuf {
+    env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(env::temp_dir)
 }
+
+fn non_empty_roots(found: Vec<PathBuf>) -> Option<Vec<PathBuf>> {
+    (!found.is_empty()).then_some(found)
+}
+
+fn env_roots() -> Option<Vec<PathBuf>> {
+    let env_r = env::var("EK_FS_ROOTS").ok()?;
+    let sep = if cfg!(windows) { ';' } else { ':' };
+    let parts: Vec<String> = env_r.split(sep).map(String::from).collect();
+    non_empty_roots(clean_roots(&parts, false))
+}
+
+fn hub_config_override() -> Option<PathBuf> {
+    let plugin_data = env::var("PLUGIN_DATA").ok().filter(|s| !s.is_empty());
+    let exp = env::var("MCP_TOOL_HUB_CONFIG").ok().filter(|s| !s.is_empty())?;
+    let skip = plugin_data.as_ref().is_some_and(|pd| {
+        exp == Path::new(pd).join("mcp-tool-hub-servers.json").to_string_lossy() && !Path::new(&exp).exists()
+    });
+    (!skip).then(|| PathBuf::from(exp))
+}
+
+fn roots_from_array(v: Option<&Value>, skip_flags: bool) -> Option<Vec<PathBuf>> {
+    let strs: Vec<String> = v?.as_array()?.iter().filter_map(Value::as_str).map(String::from).collect();
+    non_empty_roots(clean_roots(&strs, skip_flags))
+}
+
+fn roots_from_config(data: &Value) -> Option<Vec<PathBuf>> {
+    roots_from_array(data.get("filesystemRoots"), false).or_else(|| {
+        let fs_cfg = data.get("mcpServers").and_then(|m| m.get("filesystem"))?;
+        roots_from_array(fs_cfg.get("roots"), false).or_else(|| roots_from_array(fs_cfg.get("args"), true))
+    })
+}
+
+fn roots_from_config_file(cfg_path: &Path) -> Option<Vec<PathBuf>> {
+    let raw = fs::read_to_string(cfg_path).ok()?;
+    let data = serde_json::from_str::<Value>(&raw).ok()?;
+    roots_from_config(&data)
+}
+
+pub fn discover_filesystem_roots() -> Vec<PathBuf> {
+    if let Some(found) = env_roots() {
+        return found;
+    }
+    let home = home_dir();
+    let mut cands = hub_config_override().into_iter()
+        .chain([home.join(".gemini/mcp-tool-hub-servers.json"), home.join(".claude/mcp-tool-hub-servers.json")]);
+    cands.find_map(|p| roots_from_config_file(&p)).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests;

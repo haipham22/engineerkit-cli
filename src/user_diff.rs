@@ -1,6 +1,6 @@
 use crate::adapter::{self, NormalizedEvent, Runtime};
 use crate::audit;
-use crate::cli_diff::{clean_rel_path, lcs_ops};
+use crate::cli_diff::clean_rel_path;
 use crate::cli_style::use_diff;
 use serde_json::{json, Value};
 use std::env;
@@ -9,7 +9,9 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process;
 
-const CTX_LINES: usize = 3;
+mod render;
+use render::{build_all_lines_diff, build_unified_diff, render_entry};
+
 const MAX_DIFF_LINES: usize = 40;
 const MAX_NEW_LINES: usize = 20;
 const MAX_DEL_LINES: usize = 10;
@@ -74,52 +76,6 @@ pub fn plain_stat(added: usize, removed: usize) -> String {
     }
 }
 
-fn build_unified_diff(before: &str, after: &str, max_changed: usize) -> String {
-    let (old_l, new_l): (Vec<&str>, Vec<&str>) = (before.lines().collect(), after.lines().collect());
-    let mut pre = 0usize;
-    while pre < old_l.len() && pre < new_l.len() && old_l[pre] == new_l[pre] { pre += 1; }
-    let mut suf = 0usize;
-    while old_l.len().saturating_sub(suf) > pre && new_l.len().saturating_sub(suf) > pre
-        && old_l[old_l.len() - 1 - suf] == new_l[new_l.len() - 1 - suf] { suf += 1; }
-    let (rem, add) = (&old_l[pre..old_l.len() - suf], &new_l[pre..new_l.len() - suf]);
-    if rem.is_empty() && add.is_empty() { return String::new(); }
-    let (ctx_pre, end_old, end_new) = (pre.saturating_sub(CTX_LINES), old_l.len().saturating_sub(suf), new_l.len().saturating_sub(suf));
-    let ctx_post = CTX_LINES.min(old_l.len().saturating_sub(end_old));
-    let mut rows = vec![format!("@@ -{},{} +{},{} @@", ctx_pre + 1, (end_old - ctx_pre) + ctx_post, ctx_pre + 1, (end_new - ctx_pre) + ctx_post)];
-    for &l in &old_l[ctx_pre..pre] { rows.push(format!(" {l}")); }
-    if rem.len().saturating_mul(add.len()) <= 40_000 {
-        let ops = lcs_ops(rem, add, pre, pre);
-        let (mut shown, mut in_gap) = (0usize, false);
-        for (idx, &(sgn, _, txt)) in ops.iter().enumerate() {
-            if sgn == ' ' {
-                let near = (idx.saturating_sub(CTX_LINES)..=idx.saturating_add(CTX_LINES).min(ops.len() - 1)).any(|k| ops[k].0 != ' ');
-                if near && shown < max_changed { rows.push(format!(" {txt}")); in_gap = false; }
-                else if !in_gap && shown > 0 && shown < max_changed { rows.push(" ...".to_string()); in_gap = true; }
-            } else {
-                if shown < max_changed { rows.push(format!("{sgn}{txt}")); }
-                shown += 1; in_gap = false;
-            }
-        }
-        if shown > max_changed { rows.push(format!("... (+{} more changed lines)", shown - max_changed)); }
-    } else {
-        let half = (max_changed / 2).max(1);
-        for &l in rem.iter().take(half) { rows.push(format!("-{l}")); }
-        if rem.len() > half { rows.push(format!("... (+{} more removed)", rem.len() - half)); }
-        for &l in add.iter().take(half) { rows.push(format!("+{l}")); }
-        if add.len() > half { rows.push(format!("... (+{} more added)", add.len() - half)); }
-    }
-    for off in 0..ctx_post { rows.push(format!(" {}", old_l[end_old + off])); }
-    rows.join("\n")
-}
-
-fn build_all_lines_diff(content: &str, sign: char, max_lines: usize) -> String {
-    let lines: Vec<&str> = content.lines().collect();
-    if lines.is_empty() { return String::new(); }
-    let mut rows: Vec<String> = lines.iter().take(max_lines).map(|l| format!("{sign}{l}")).collect();
-    if lines.len() > max_lines { rows.push(format!("... ({sign}{} more lines)", lines.len() - max_lines)); }
-    rows.join("\n")
-}
-
 fn append_entry(verb: &str, raw_path: &str, summary: &str, body: &str) {
     let Some(key) = active_queue_key() else { return };
     let path = queue_path_for(&key);
@@ -161,40 +117,33 @@ fn pop_queue_file(key: &str) -> Vec<Value> {
         .collect()
 }
 
+fn pop_session_entries(ev: &NormalizedEvent) -> Vec<Value> {
+    let entries = pop_queue_file(&ev.session_id);
+    if !entries.is_empty() || ev.runtime == Runtime::Antigravity { return entries; }
+    let canon = fs::canonicalize(&ev.cwd).unwrap_or_else(|_| ev.cwd.clone());
+    pop_queue_file(&format!("cwd-{}", fnv1a_hex(&canon.to_string_lossy())))
+}
+
 pub fn flush_user_diffs(ev: &NormalizedEvent, cfg: &Value) -> Option<String> {
     if env_truthy("EK_NO_USER_DIFF") || !adapter::is_hook_enabled(cfg, "user-diff") { return None; }
-    let mut entries = pop_queue_file(&ev.session_id);
-    if entries.is_empty() && ev.runtime != Runtime::Antigravity {
-        let canon = fs::canonicalize(&ev.cwd).unwrap_or_else(|_| ev.cwd.clone());
-        entries = pop_queue_file(&format!("cwd-{}", fnv1a_hex(&canon.to_string_lossy())));
-    }
+    let entries = pop_session_entries(ev);
     if entries.is_empty() { return None; }
     let is_md = ev.runtime == Runtime::Antigravity;
-    let (mut blocks, mut total_chars, mut shown) = (Vec::new(), 0usize, 0usize);
+    let (mut blocks, mut total_chars) = (Vec::new(), 0usize);
     for e in &entries {
-        if shown >= MAX_FILES_PER_FLUSH || total_chars >= MAX_TOTAL_CHARS { break; }
-        let verb = e.get("verb").and_then(Value::as_str).unwrap_or("Update");
-        let path = e.get("path").and_then(Value::as_str).unwrap_or("");
-        let summary = e.get("summary").and_then(Value::as_str).unwrap_or("");
-        let body = e.get("body").and_then(Value::as_str).unwrap_or("");
-        let blk = if is_md {
-            let hdr = format!("**{verb}** `{path}` ({summary})");
-            if body.is_empty() { hdr } else {
-                let fence = if body.contains("```") { "````" } else { "```" };
-                format!("{hdr}\n{fence}diff\n{body}\n{fence}")
-            }
-        } else if body.is_empty() { format!("{verb}({path}): {summary}") } else { format!("{verb}({path}): {summary}\n{body}") };
+        if blocks.len() >= MAX_FILES_PER_FLUSH || total_chars >= MAX_TOTAL_CHARS { break; }
+        let blk = render_entry(e, is_md);
         total_chars += blk.len();
         blocks.push(blk);
-        shown += 1;
     }
-    if entries.len() > shown {
-        let rem = entries.len() - shown;
-        blocks.push(format!("... (+{rem} more file change{})", if rem == 1 { "" } else { "s" }));
-    }
+    let rem = entries.len() - blocks.len();
+    if rem > 0 { blocks.push(format!("... (+{rem} more file change{})", if rem == 1 { "" } else { "s" })); }
     Some(blocks.join("\n\n"))
 }
 
 pub fn user_markdown_step(markdown: &str) -> Value {
     json!({"systemMessage": {"systemMessage": "", "metadata": {"user_markdown": markdown}}})
 }
+
+#[cfg(test)]
+mod tests;

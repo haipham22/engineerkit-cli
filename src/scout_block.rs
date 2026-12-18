@@ -119,18 +119,35 @@ fn extract_cmd_paths(command: &str) -> Vec<String> {
         .collect()
 }
 
+/// Unwraps `bash -c '...'` / `eval '...'` to the inner command.
+fn unwrap_shell_exec(cmd: String) -> String {
+    let inner = rx().shell_exec.captures(cmd.trim()).and_then(|cap| cap.get(1)).map(|m| m.as_str().to_string());
+    inner.unwrap_or(cmd)
+}
+
+/// None when every sub-command is an allowed build/tool command; otherwise the part still worth checking.
+fn drop_allowed_subcommands(cmd: String) -> Option<String> {
+    let subs: Vec<&str> = rx().compound_split.split(&cmd).map(str::trim).filter(|s| !s.is_empty()).collect();
+    let non_allowed: Vec<&str> = subs.iter().copied().filter(|s| !is_allowed_command(s)).collect();
+    if !subs.is_empty() && non_allowed.is_empty() { return None; }
+    let filtered = (non_allowed.len() < subs.len()).then(|| non_allowed.join(" ; "));
+    Some(filtered.unwrap_or(cmd))
+}
+
+fn blocked_message(p: &str, pat: &str) -> String {
+    format!(
+        "\nNOTE: This is not an error - this block is intentional to optimize context.\n\n\
+         BLOCKED: Access to '{p}' denied\n\n  Pattern:  {pat}\n  Reason:   Path matches blocked pattern: {pat}\n\n  \
+         To allow, add to the .ekignore config:\n    !{pat}\n\n"
+    )
+}
+
 pub fn evaluate_scout_block(ev: &NormalizedEvent, cfg: &Value) -> Option<String> {
     if !adapter::is_hook_enabled(cfg, "scout-block") { return None; }
-    let mut cmd = ev.tool_input.get("command").and_then(Value::as_str).map(strip_heredocs);
-    if let Some(cap) = cmd.as_deref().and_then(|c| rx().shell_exec.captures(c.trim())) {
-        if let Some(m) = cap.get(1) { cmd = Some(m.as_str().to_string()); }
-    }
-    if let Some(ref c) = cmd {
-        let subs: Vec<&str> = rx().compound_split.split(c).map(str::trim).filter(|s| !s.is_empty()).collect();
-        let non_allowed: Vec<&str> = subs.iter().copied().filter(|s| !is_allowed_command(s)).collect();
-        if !subs.is_empty() && non_allowed.is_empty() { return None; }
-        if non_allowed.len() < subs.len() { cmd = Some(non_allowed.join(" ; ")); }
-    }
+    let cmd = match ev.tool_input.get("command").and_then(Value::as_str) {
+        Some(raw) => Some(drop_allowed_subcommands(unwrap_shell_exec(strip_heredocs(raw)))?),
+        None => None,
+    };
     if let Some(broad_msg) = detect_broad_pattern(&ev.tool_input) { return Some(broad_msg); }
     let mut paths: Vec<String> = ["file_path", "path", "pattern"].iter()
         .filter_map(|f| ev.tool_input.get(*f).and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from))
@@ -138,16 +155,7 @@ pub fn evaluate_scout_block(ev: &NormalizedEvent, cfg: &Value) -> Option<String>
     if let Some(ref c) = cmd { paths.extend(extract_cmd_paths(c)); }
     if paths.is_empty() { return None; }
     let compiled = compile_patterns(&load_patterns(&ev.plugin_root, &ev.cwd));
-    for p in paths {
-        if let Some(pat) = match_path(&compiled, &p) {
-            return Some(format!(
-                "\nNOTE: This is not an error - this block is intentional to optimize context.\n\n\
-                 BLOCKED: Access to '{p}' denied\n\n  Pattern:  {pat}\n  Reason:   Path matches blocked pattern: {pat}\n\n  \
-                 To allow, add to the .ekignore config:\n    !{pat}\n\n"
-            ));
-        }
-    }
-    None
+    paths.iter().find_map(|p| match_path(&compiled, p).map(|pat| blocked_message(p, &pat)))
 }
 
 pub fn run_scout_block(payload: &Value, t0: Instant) -> i32 {
@@ -194,3 +202,8 @@ pub fn run_pre_guard(payload: &Value, t0: Instant) -> i32 {
     if ev.runtime == Runtime::Antigravity { adapter::emit_allow(&ev, "privacy_block.py", "PreToolUse", false, t0) }
     else { crate::audit::record_hook_event("privacy_block.py", &ev, "PreToolUse", "allow", None, t0); 0 }
 }
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod tests_run;

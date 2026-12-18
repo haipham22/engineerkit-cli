@@ -7,46 +7,42 @@ pub const DEFAULT_PATTERNS: &[&str] = &[
     "__pycache__", ".venv", "venv", "vendor", "target", ".git", "coverage",
 ];
 
-fn glob_to_regex(raw: &str) -> Option<(bool, Regex)> {
-    let negated = raw.starts_with('!');
-    let mut pat = if negated { &raw[1..] } else { raw };
-    let prefix = if let Some(rest) = pat.strip_prefix("**/") {
-        pat = rest;
-        "(?:.*/)?"
-    } else {
-        ""
+/// Strips a leading `**/` and trailing `/**`, returning (regex prefix, core glob, regex suffix).
+fn split_glob_affixes(pat: &str) -> (&'static str, &str, &'static str) {
+    let (prefix, pat) = match pat.strip_prefix("**/") {
+        Some(rest) => ("(?:.*/)?", rest),
+        None => ("", pat),
     };
-    let suffix = if let Some(rest) = pat.strip_suffix("/**") {
-        pat = rest;
-        "(?:/.*)?"
-    } else {
-        ""
+    let (pat, suffix) = match pat.strip_suffix("/**") {
+        Some(rest) => (rest, "(?:/.*)?"),
+        None => (pat, ""),
     };
+    (prefix, pat, suffix)
+}
+
+/// Translates glob wildcards (`**`, `*`, `?`) into regex, escaping everything else.
+fn push_glob_body(out: &mut String, pat: &str) {
     let chars: Vec<char> = pat.chars().collect();
-    let mut out = String::from("^(?:");
-    out.push_str(prefix);
     let mut i = 0;
     while i < chars.len() {
-        let ch = chars[i];
-        if ch == '*' {
-            if i + 1 < chars.len() && chars[i + 1] == '*' {
+        i = match chars[i] {
+            '*' if chars.get(i + 1) == Some(&'*') => {
                 out.push_str(".*");
-                i += 2;
-                if i < chars.len() && chars[i] == '/' {
-                    i += 1;
-                }
-            } else {
-                out.push_str("[^/]*");
-                i += 1;
+                if chars.get(i + 2) == Some(&'/') { i + 3 } else { i + 2 }
             }
-        } else if ch == '?' {
-            out.push_str("[^/]");
-            i += 1;
-        } else {
-            out.push_str(&regex::escape(&ch.to_string()));
-            i += 1;
-        }
+            '*' => { out.push_str("[^/]*"); i + 1 }
+            '?' => { out.push_str("[^/]"); i + 1 }
+            ch => { out.push_str(&regex::escape(&ch.to_string())); i + 1 }
+        };
     }
+}
+
+fn glob_to_regex(raw: &str) -> Option<(bool, Regex)> {
+    let negated = raw.starts_with('!');
+    let (prefix, pat, suffix) = split_glob_affixes(if negated { &raw[1..] } else { raw });
+    let mut out = String::from("^(?:");
+    out.push_str(prefix);
+    push_glob_body(&mut out, pat);
     out.push_str(suffix);
     out.push_str(")$");
     Regex::new(&out).ok().map(|rx| (negated, rx))
@@ -152,3 +148,6 @@ pub fn load_patterns(plugin_root: &Path, cwd: &Path) -> Vec<String> {
     }
     base
 }
+
+#[cfg(test)]
+mod tests;

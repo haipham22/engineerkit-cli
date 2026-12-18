@@ -5,13 +5,16 @@ use crate::fs_bypass::{
     strip_native_prefix,
 };
 use crate::fs_paths::{
-    cli_display_path, discover_filesystem_roots, is_archive_path, is_under, realpath_soft, short_fs_path, BINARY_EXTS,
+    discover_filesystem_roots, is_archive_path, is_under, realpath_soft, short_fs_path, BINARY_EXTS,
 };
 use crate::metrics_tap;
 use crate::shell_read::detect_shell_fs_read;
-use serde_json::{json, Map, Value};
+use redirect::redirect_reason;
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+
+mod redirect;
 
 fn is_cli_mode(cfg: &Value) -> bool {
     cfg.get("fileRoutingMode").and_then(Value::as_str) != Some("mcp")
@@ -70,60 +73,6 @@ fn is_exempt(ev: &NormalizedEvent, target_path: &str, roots: &[PathBuf]) -> bool
     !roots.iter().any(|r| is_under(&real, r))
 }
 
-fn redirect_reason(ev: &NormalizedEvent, target_path: &str, roots: &[PathBuf], cli_mode: bool) -> String {
-    let short = if cli_mode { cli_display_path(target_path, &ev.cwd) } else { short_fs_path(target_path, roots) };
-    if cli_mode {
-        if ev.tool_name == "Read" {
-            if is_archive_path(target_path) {
-                return format!("File CLI Routing: run `ek read '{short}'` via `run_command` (omit `--entry` to list members, or pass `--entry '<member>'`).");
-            }
-            let s = ev.raw_args.get("StartLine").and_then(Value::as_i64);
-            let e = ev.raw_args.get("EndLine").and_then(Value::as_i64);
-            if s.is_some() || e.is_some() {
-                let range = match (s, e) { (Some(a), Some(b)) => format!("{a}-{b}"), (Some(a), None) => format!("{a}-{}", a + 120), (None, Some(b)) => format!("1-{b}"), _ => String::new() };
-                return format!("File CLI Routing: run `ek read '{short}:{range}'` via `run_command`.");
-            }
-            return format!("File CLI Routing: run `ek read '{short}' --outline` (or `ek read '{short}:1-120'`, `ek read '{short}:-20'`, `ek read '{short}' -g '<pat>'`) via `run_command`.");
-        }
-        if matches!(ev.tool_name.as_str(), "Edit" | "MultiEdit") {
-            if target_path.to_lowercase().ends_with(".json") {
-                return format!("File CLI Routing: run `ek patch-json '{short}' --set 'key=value'` via `run_command` for JSON edits.");
-            }
-            let mut cands = Vec::new();
-            if let Some(t) = ev.raw_args.get("Target").or_else(|| ev.raw_args.get("old_string")).and_then(Value::as_str) { cands.push(t); }
-            if let Some(arr) = ev.raw_args.get("Edits").and_then(Value::as_array) {
-                for item in arr { if let Some(t) = item.get("Target").and_then(Value::as_str) { cands.push(t); } }
-            }
-            let sample = cands.into_iter().max_by_key(|s| s.len()).unwrap_or("");
-            let non_empty: Vec<&str> = sample.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-            if sample.lines().count() >= 8 && non_empty.len() >= 2 {
-                let sa: String = non_empty[0].chars().take(70).collect();
-                let ea: String = non_empty[non_empty.len() - 1].chars().take(70).collect();
-                return format!("File CLI Routing: large block edit (>=8 lines) — run `ek patch '{short}' --start {:?} --end {:?} <<'EOF' ... EOF` via `run_command`.", sa, ea);
-            }
-            return format!("File CLI Routing: run `ek edit '{short}' --old '...' --new '...' [--old '...' --new '...']` (<=8 lines) or `ek patch '{short}' --start '...' --end '...' <<'EOF' ... EOF` (>=8 lines) via `run_command`.");
-        }
-        return format!("File CLI Routing: run `ek write '{short}' <<'EOF' ... EOF` via `run_command`.");
-    }
-    if ev.tool_name == "Read" {
-        let mut r = Map::new();
-        r.insert("file".into(), Value::String(short));
-        let (s, e) = (ev.raw_args.get("StartLine").and_then(Value::as_i64), ev.raw_args.get("EndLine").and_then(Value::as_i64));
-        if s.is_some() || e.is_some() {
-            r.insert("start_line".into(), json!(s.unwrap_or(1)));
-            if let Some(end) = e { r.insert("end_line".into(), json!(end)); }
-        }
-        return format!("File MCP Pilot: use call_mcp_tool(ServerName='engineerkit_ek', ToolName='read', Arguments={}).", Value::Object(r));
-    }
-    if matches!(ev.tool_name.as_str(), "Edit" | "MultiEdit") {
-        if target_path.to_lowercase().ends_with(".json") {
-            return format!("File MCP Pilot: use call_mcp_tool(ServerName='engineerkit_ek', ToolName='patch_json', Arguments={}) for JSON edits.", json!({"file": short, "updates": {}}));
-        }
-        return format!("File MCP Pilot: use call_mcp_tool(ServerName='engineerkit_ek', ToolName='patch', Arguments={}).", json!({"file": short, "start_anchor": "...", "end_anchor": "...", "new_text": "..."}));
-    }
-    format!("File MCP Pilot: use call_mcp_tool(ServerName='engineerkit_ek', ToolName='write', Arguments={}).", json!({"file": short, "text": "..."}))
-}
-
 pub enum FsRouteOutcome { Allow, OverwritePath(String), Block(String) }
 
 pub fn compact_cli_reminder(ev: &NormalizedEvent, cfg: &Value) -> Option<&'static str> {
@@ -142,6 +91,53 @@ pub fn session_start_text(ev: &NormalizedEvent, cfg: &Value) -> Option<String> {
     Some(session_cheatsheet(&roots, &ev.cwd, cli_mode))
 }
 
+fn error_lease_active(ev: &NormalizedEvent, cli_mode: bool) -> bool {
+    !cli_mode && (has_error_lease() || has_transcript_mcp_error(&ev.transcript_path))
+}
+
+fn evaluate_bash(payload: &Value, ev: &NormalizedEvent, roots: &[PathBuf], cli_mode: bool) -> FsRouteOutcome {
+    let cmd = ev.tool_input.get("command").and_then(Value::as_str).unwrap_or("");
+    let Some((target_real, reason)) = detect_shell_fs_read(cmd, &ev.cwd, roots, cli_mode) else { return FsRouteOutcome::Allow };
+    let kind = if has_prompt_bypass(payload) {
+        "user_prompt"
+    } else if error_lease_active(ev, cli_mode) {
+        "error_lease"
+    } else if check_or_mark_redirect(&ev.session_id, "Bash", &target_real) {
+        "retry_same_path"
+    } else {
+        return FsRouteOutcome::Block(reason);
+    };
+    record_bypass(&ev.session_id, kind, "Bash", &target_real);
+    FsRouteOutcome::Allow
+}
+
+fn evaluate_native_prefix(payload: &Value, ev: &NormalizedEvent, roots: &[PathBuf], cli_mode: bool, stripped: String) -> FsRouteOutcome {
+    let full = if Path::new(&stripped).is_absolute() { stripped } else { ev.cwd.join(stripped).to_string_lossy().into_owned() };
+    let exempt = is_exempt(ev, &full, roots);
+    let fault_or_user = has_prompt_bypass(payload) || error_lease_active(ev, cli_mode);
+    if exempt || fault_or_user || consume_native_prefix_quota(&ev.session_id) {
+        if !exempt { record_bypass(&ev.session_id, "native_prefix", &ev.tool_name, &full); }
+        return FsRouteOutcome::OverwritePath(full);
+    }
+    FsRouteOutcome::Block(format!("File Routing: /__native__ 1-shot escape exhausted — do not chain /__native__. {}", redirect_reason(ev, &full, roots, cli_mode)))
+}
+
+fn evaluate_file_tool(payload: &Value, ev: &NormalizedEvent, roots: &[PathBuf], cli_mode: bool) -> FsRouteOutcome {
+    let target_path = ev.tool_input.get("file_path").and_then(Value::as_str).unwrap_or("");
+    if is_exempt(ev, target_path, roots) { return FsRouteOutcome::Allow; }
+    let kind = if has_prompt_bypass(payload) {
+        "user_prompt"
+    } else if error_lease_active(ev, cli_mode) {
+        "error_lease"
+    } else if check_or_mark_redirect(&ev.session_id, &ev.tool_name, &realpath_soft(Path::new(target_path)).to_string_lossy()) {
+        "retry_same_path"
+    } else {
+        return FsRouteOutcome::Block(redirect_reason(ev, target_path, roots, cli_mode));
+    };
+    record_bypass(&ev.session_id, kind, &ev.tool_name, target_path);
+    FsRouteOutcome::Allow
+}
+
 pub fn evaluate_fs_router(payload: &Value, ev: &NormalizedEvent, cfg: &Value) -> FsRouteOutcome {
     if !adapter::is_hook_enabled(cfg, "ek-mcp-fs-router") || !session_is_pilot_ready(&ev.session_id) {
         return FsRouteOutcome::Allow;
@@ -149,34 +145,13 @@ pub fn evaluate_fs_router(payload: &Value, ev: &NormalizedEvent, cfg: &Value) ->
     let cli_mode = is_cli_mode(cfg);
     let roots = effective_roots(ev, cli_mode);
     if ev.tool_name == "Bash" {
-        let cmd = ev.tool_input.get("command").and_then(Value::as_str).unwrap_or("");
-        let Some((target_real, reason)) = detect_shell_fs_read(cmd, &ev.cwd, &roots, cli_mode) else { return FsRouteOutcome::Allow };
-        if has_prompt_bypass(payload) { record_bypass(&ev.session_id, "user_prompt", "Bash", &target_real); return FsRouteOutcome::Allow; }
-        if !cli_mode && (has_error_lease() || has_transcript_mcp_error(&ev.transcript_path)) { record_bypass(&ev.session_id, "error_lease", "Bash", &target_real); return FsRouteOutcome::Allow; }
-        if check_or_mark_redirect(&ev.session_id, "Bash", &target_real) { record_bypass(&ev.session_id, "retry_same_path", "Bash", &target_real); return FsRouteOutcome::Allow; }
-        return FsRouteOutcome::Block(reason);
+        return evaluate_bash(payload, ev, &roots, cli_mode);
     }
     let raw_path_arg = ev.raw_args.get("Path").and_then(Value::as_str).unwrap_or("");
     if let Some(stripped) = strip_native_prefix(raw_path_arg) {
-        let full = if Path::new(&stripped).is_absolute() { stripped } else { ev.cwd.join(stripped).to_string_lossy().into_owned() };
-        let exempt = is_exempt(ev, &full, &roots);
-        let fault_or_user = has_prompt_bypass(payload) || (!cli_mode && (has_error_lease() || has_transcript_mcp_error(&ev.transcript_path)));
-        if exempt || fault_or_user || consume_native_prefix_quota(&ev.session_id) {
-            if !exempt { record_bypass(&ev.session_id, "native_prefix", &ev.tool_name, &full); }
-            return FsRouteOutcome::OverwritePath(full);
-        }
-        return FsRouteOutcome::Block(format!("File Routing: /__native__ 1-shot escape exhausted — do not chain /__native__. {}", redirect_reason(ev, &full, &roots, cli_mode)));
+        return evaluate_native_prefix(payload, ev, &roots, cli_mode, stripped);
     }
-    let target_path = ev.tool_input.get("file_path").and_then(Value::as_str).unwrap_or("");
-    if is_exempt(ev, target_path, &roots) { return FsRouteOutcome::Allow; }
-    if has_prompt_bypass(payload) { record_bypass(&ev.session_id, "user_prompt", &ev.tool_name, target_path); return FsRouteOutcome::Allow; }
-    if !cli_mode && (has_error_lease() || has_transcript_mcp_error(&ev.transcript_path)) { record_bypass(&ev.session_id, "error_lease", &ev.tool_name, target_path); return FsRouteOutcome::Allow; }
-    let real_str = realpath_soft(Path::new(target_path)).to_string_lossy().into_owned();
-    if check_or_mark_redirect(&ev.session_id, &ev.tool_name, &real_str) {
-        record_bypass(&ev.session_id, "retry_same_path", &ev.tool_name, target_path);
-        return FsRouteOutcome::Allow;
-    }
-    FsRouteOutcome::Block(redirect_reason(ev, target_path, &roots, cli_mode))
+    evaluate_file_tool(payload, ev, &roots, cli_mode)
 }
 
 pub fn run_fs_router(payload: &Value, session_start_flag: bool, with_pre_tap: bool, t0: Instant) -> i32 {
@@ -199,3 +174,8 @@ pub fn run_fs_router(payload: &Value, session_start_flag: bool, with_pre_tap: bo
         FsRouteOutcome::Block(msg) => adapter::emit_block(&ev, "ek-mcp-fs-router.py", "PreToolUse", &msg, "deny", t0),
     }
 }
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod tests_eval;

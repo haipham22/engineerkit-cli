@@ -32,96 +32,106 @@ pub fn highlight_code_fg(line: &str) -> String {
         return line.to_string();
     }
     let chars: Vec<char> = line.chars().collect();
-    let n = chars.len();
     let mut out = String::with_capacity(line.len() + 64);
     out.push_str(FG_TEXT);
-
-    // Detect leading YAML / config key (`  - key_name:` or `  key_name:`)
-    let mut i = 0usize;
-    while i < n && chars[i] == ' ' {
-        out.push(' ');
-        i += 1;
-    }
-    if i + 1 < n && chars[i] == '-' && chars[i + 1] == ' ' {
-        out.push_str(FG_PUNCT);
-        out.push('-');
-        out.push(' ');
-        out.push_str(FG_TEXT);
-        i += 2;
-        while i < n && chars[i] == ' ' {
-            out.push(' ');
-            i += 1;
-        }
-    }
-    if i < n && (is_ident_start(chars[i]) || chars[i] == '"') {
-        let mut k = i;
-        if chars[k] != '"' {
-            while k < n && (is_ident_cont(chars[k]) || chars[k] == '.') { k += 1; }
-            if k > i && k < n && chars[k] == ':' && (k + 1 == n || chars[k + 1] == ' ') {
-                let key_s: String = chars[i..k].iter().collect();
-                out.push_str(FG_KEY);
-                out.push_str(&key_s);
-                out.push_str(FG_PUNCT);
-                out.push(':');
-                out.push_str(FG_TEXT);
-                i = k + 1;
-            }
-        }
-    }
-
-    while i < n {
-        let c = chars[i];
-        // Line comments (`# ...` when preceded by start/space, or `// ...`)
-        if (c == '#' && (i == 0 || chars[i - 1] == ' ')) || (c == '/' && i + 1 < n && chars[i + 1] == '/') {
-            let rest: String = chars[i..].iter().collect();
-            out.push_str(FG_COMMENT);
-            out.push_str(&rest);
+    let mut i = push_leading_key(&chars, &mut out);
+    while i < chars.len() {
+        if is_comment_start(&chars, i) {
+            push_colored(&mut out, FG_COMMENT, &chars[i..], None);
             return out;
         }
-        // Quoted strings
-        if c == '"' || c == '\'' {
-            let q = c;
-            let start = i;
-            i += 1;
-            while i < n {
-                if chars[i] == '\\' && i + 1 < n { i += 2; continue; }
-                if chars[i] == q { i += 1; break; }
-                i += 1;
-            }
-            let s: String = chars[start..i].iter().collect();
-            out.push_str(FG_STRING);
-            out.push_str(&s);
-            out.push_str(FG_TEXT);
-            continue;
-        }
-        // Identifiers & keywords
-        if is_ident_start(c) {
-            let start = i;
-            i += 1;
-            while i < n && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') { i += 1; }
-            let word: String = chars[start..i].iter().collect();
-            if KEYWORDS.contains(&word.as_str()) {
-                out.push_str(FG_KW);
-                out.push_str(&word);
-                out.push_str(FG_TEXT);
-            } else {
-                out.push_str(&word);
-            }
-            continue;
-        }
-        // Numbers
-        if c.is_ascii_digit() {
-            let start = i;
-            i += 1;
-            while i < n && (chars[i].is_ascii_alphanumeric() || chars[i] == '.') { i += 1; }
-            let num: String = chars[start..i].iter().collect();
-            out.push_str(FG_NUM);
-            out.push_str(&num);
-            out.push_str(FG_TEXT);
-            continue;
-        }
-        out.push(c);
-        i += 1;
+        i = push_token(&chars, i, &mut out);
     }
     out
 }
+
+fn push_colored(out: &mut String, color: &str, seg: &[char], reset: Option<&str>) {
+    out.push_str(color);
+    out.extend(seg.iter());
+    if let Some(r) = reset { out.push_str(r); }
+}
+
+fn skip_spaces(chars: &[char], mut i: usize, out: &mut String) -> usize {
+    while i < chars.len() && chars[i] == ' ' {
+        out.push(' ');
+        i += 1;
+    }
+    i
+}
+
+/// Detect leading YAML / config key (`  - key_name:` or `  key_name:`); returns the resume index.
+fn push_leading_key(chars: &[char], out: &mut String) -> usize {
+    let n = chars.len();
+    let mut i = skip_spaces(chars, 0, out);
+    if i + 1 < n && chars[i] == '-' && chars[i + 1] == ' ' {
+        out.push_str(FG_PUNCT);
+        out.push_str("- ");
+        out.push_str(FG_TEXT);
+        i = skip_spaces(chars, i + 2, out);
+    }
+    if i >= n || !is_ident_start(chars[i]) { return i; }
+    let k = scan_while(chars, i, |c| is_ident_cont(c) || c == '.');
+    let is_key = k > i && k < n && chars[k] == ':' && (k + 1 == n || chars[k + 1] == ' ');
+    if !is_key { return i; }
+    push_colored(out, FG_KEY, &chars[i..k], None);
+    out.push_str(FG_PUNCT);
+    out.push(':');
+    out.push_str(FG_TEXT);
+    k + 1
+}
+
+fn scan_while(chars: &[char], mut i: usize, pred: impl Fn(char) -> bool) -> usize {
+    while i < chars.len() && pred(chars[i]) { i += 1; }
+    i
+}
+
+/// Line comments (`# ...` when preceded by start/space, or `// ...`).
+fn is_comment_start(chars: &[char], i: usize) -> bool {
+    match chars[i] {
+        '#' => i == 0 || chars[i - 1] == ' ',
+        '/' => chars.get(i + 1) == Some(&'/'),
+        _ => false,
+    }
+}
+
+/// End index (exclusive) of a quoted string starting at `start`, honoring backslash escapes.
+fn scan_string(chars: &[char], start: usize) -> usize {
+    let (q, n) = (chars[start], chars.len());
+    let mut i = start + 1;
+    while i < n {
+        if chars[i] == '\\' && i + 1 < n { i += 2; continue; }
+        i += 1;
+        if chars[i - 1] == q { break; }
+    }
+    i
+}
+
+/// Emits one token (string, identifier/keyword, number, or single char) and returns the next index.
+fn push_token(chars: &[char], i: usize, out: &mut String) -> usize {
+    let c = chars[i];
+    if c == '"' || c == '\'' {
+        let end = scan_string(chars, i);
+        push_colored(out, FG_STRING, &chars[i..end], Some(FG_TEXT));
+        return end;
+    }
+    if is_ident_start(c) {
+        let end = scan_while(chars, i + 1, |c| c.is_ascii_alphanumeric() || c == '_');
+        let word: String = chars[i..end].iter().collect();
+        if KEYWORDS.contains(&word.as_str()) {
+            push_colored(out, FG_KW, &chars[i..end], Some(FG_TEXT));
+        } else {
+            out.push_str(&word);
+        }
+        return end;
+    }
+    if c.is_ascii_digit() {
+        let end = scan_while(chars, i + 1, |c| c.is_ascii_alphanumeric() || c == '.');
+        push_colored(out, FG_NUM, &chars[i..end], Some(FG_TEXT));
+        return end;
+    }
+    out.push(c);
+    i + 1
+}
+
+#[cfg(test)]
+mod tests;

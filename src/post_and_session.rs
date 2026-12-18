@@ -188,3 +188,8 @@ pub fn run_check_update(payload: &Value, hook_mode: bool, t0: Instant) -> i32 {
         0
     }
 }
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod tests_update;

@@ -119,3 +119,6 @@ pub fn walk_files_rec(dir: &Path, out: &mut Vec<PathBuf>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

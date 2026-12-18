@@ -172,3 +172,6 @@ pub fn emit_inject(ev: &NormalizedEvent, hook_name: &str, hook_event: &str, text
     else { println!("{text}"); }
     0
 }
+
+#[cfg(test)]
+mod tests;
