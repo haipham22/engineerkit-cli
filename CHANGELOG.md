@@ -1,3 +1,17 @@
+## [0.1.13] (2026-12-18)
+
+### 🐛 Bug Fixes
+
+* **cli (`ek replace`):** without `-E`, `$` in the replacement is now written literally (`$5`, `$name` no longer expand as regex group references to empty strings)
+
+### ♻️ Code Refactoring
+
+* **quality (SonarQube clean):** resolve all 90 SonarQube findings — split 41 Rust functions over Cognitive Complexity 15 (`rust:S3776`, worst 64) into helpers/child modules (`src/<mod>/*.rs`, no `main.rs`/public-signature changes, byte-identical CLI/hook output on ~750 old-vs-new binary cases), escape the `MOJIBAKE` soft hyphen as `"Ã\u{AD}"` (also fixes the `clippy::invisible_characters` deny error), split 46 composite Python test asserts, simplify `scripts/release-helper.py`
+
+### ✅ Tests
+
+* **unit tests (coverage 0 → 97.5%):** add 435 hermetic Rust unit tests in `src/<mod>/tests*.rs` (`#[cfg(test)]`, std-only, temp-dir isolated, env-mutating tests serialized via `crate::TEST_ENV_LOCK`, no network); combined with the Python E2E suite, Sonar line coverage is 97.5% (4,882 lines to cover); `tests/cli_ls_sort_test.py` honors `EK_TEST_BIN` like `cli_smoke_test.py`
+
 ## [0.1.12] (2026-12-14)
 
 ### 🚀 Features
