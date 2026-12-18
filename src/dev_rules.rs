@@ -47,9 +47,12 @@ fn parse_iso_ms(s: &str) -> Option<f64> {
         frac_ms = format!("0.{digits}").parse::<f64>().unwrap_or(0.0) * 1000.0;
         rest = &r[digits.len()..];
     }
-    let offset_sec: i64 = if (rest.starts_with('+') || rest.starts_with('-')) && rest.len() >= 5 {
+    let offset_sec: i64 = if rest.starts_with('+') || rest.starts_with('-') {
         let sign = if rest.starts_with('-') { -1 } else { 1 };
-        let (oh, om): (i64, i64) = (rest.get(1..3)?.parse().ok()?, rest.get(4..6).or_else(|| rest.get(3..5))?.parse().ok()?);
+        let oh: i64 = rest.get(1..3)?.parse().ok()?;
+        // "+HH", "+HHMM" and "+HH:MM" are all valid ISO-8601 offsets.
+        let mins = rest[3..].trim_start_matches(':');
+        let om: i64 = if mins.is_empty() { 0 } else { mins.get(0..2)?.parse().ok()? };
         sign * (oh * 3600 + om * 60)
     } else { 0 };
     Some(((days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + se - offset_sec) as f64) * 1000.0 + frac_ms)
@@ -67,8 +70,8 @@ fn prune_scopes(scopes: Option<&Value>, now_ms: f64) -> Map<String, Value> {
         if !st.is_object() {
             continue;
         }
-        let recent = parse_ts(st.get("lastInjectedAt")).is_some_and(|t| now_ms - t < RECENT_TTL_MS);
-        let pending = parse_ts(st.get("pendingAt")).is_some_and(|t| now_ms - t < PENDING_TTL_MS);
+        let recent = parse_ts(st.get("lastInjectedAt")).is_some_and(|t| (now_ms - t).abs() < RECENT_TTL_MS);
+        let pending = parse_ts(st.get("pendingAt")).is_some_and(|t| (now_ms - t).abs() < PENDING_TTL_MS);
         if recent || pending {
             fresh.insert(k.clone(), st.clone());
         }

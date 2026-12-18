@@ -18,7 +18,7 @@ type Slice = (Option<usize>, Option<usize>);
 /// Parses an inline `:N`, `:A-B`, `:A.B`, `:-N` (tail) or `:N-` range; returns (start, end, tail).
 fn parse_inline_range(range: &str) -> Option<(Option<usize>, Option<usize>, Option<usize>)> {
     let positive = |s: &str| s.parse::<usize>().ok().filter(|&n| n > 0);
-    if let Some(t) = range.strip_prefix('-').and_then(positive) { return Some((None, None, Some(t))); }
+    if let Some(t) = range.strip_prefix('-') { return positive(t).map(|t| (None, None, Some(t))); }
     if let Some(s) = range.strip_suffix('-').and_then(positive) { return Some((Some(s), None, None)); }
     if !range.chars().all(|c| c.is_ascii_digit() || matches!(c, '-' | '.')) { return None; }
     let p: Vec<usize> = range.split(['-', '.']).filter(|s| !s.is_empty()).filter_map(|s| s.parse().ok()).collect();

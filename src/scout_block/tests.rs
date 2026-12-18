@@ -91,13 +91,9 @@ fn high_level_paths() {
 fn broad_pattern_detection() {
     let msg = detect_broad_pattern(&json!({"pattern": "**/*.ts"})).unwrap();
     assert!(msg.contains("BROAD PATTERN: Pattern '**/*.ts' is too broad for project root"), "{msg}");
-    // NOTE: ext_re requires the pattern to start with "*." so "**/*.ts" yields no extension and the
-    // suggestions are generic ("src/**/*") rather than "src/**/*.ts".
-    assert!(msg.contains("    - src/**/*\n    - lib/**/*\n    - app/**/*\n    - apps/**/*\n"), "{msg}");
+    assert!(msg.contains("    - src/**/*.ts\n    - lib/**/*.ts\n    - app/**/*.ts\n    - apps/**/*.ts\n"), "extension kept: {msg}");
     let msg = detect_broad_pattern(&json!({"pattern": "*.ts"})).unwrap();
-    // NOTE: for ts/js the src suggestion is inserted on top of a list that already starts with src,
-    // so "src/**/*.ts" is suggested twice and one of the 4 slots is wasted.
-    assert!(msg.contains("    - src/**/*.ts\n    - src/**/*.ts\n    - lib/**/*.ts\n    - app/**/*.ts\n"), "{msg}");
+    assert!(msg.contains("    - src/**/*.ts\n    - lib/**/*.ts\n    - app/**/*.ts\n    - apps/**/*.ts\n"), "no duplicate: {msg}");
     let msg = detect_broad_pattern(&json!({"pattern": "*.rs", "path": "proj"})).unwrap();
     assert!(msg.contains("too broad for proj") && msg.contains("    - src/**/*.rs\n    - lib/**/*.rs"), "{msg}");
     let msg = detect_broad_pattern(&json!({"pattern": "**"})).unwrap();
@@ -112,10 +108,8 @@ fn broad_pattern_detection() {
 #[test]
 fn heredoc_bodies_are_stripped() {
     assert_eq!(strip_heredocs("cat <<'EOF'\ndist/secret\nEOF\necho done"), "cat <<'EOF'\necho done");
-    // NOTE: with a quoted delimiter followed by more args, trim_matches only strips the leading quote,
-    // so the delimiter becomes "EOF'" and never matches: every line after the heredoc is dropped from
-    // scout checks (paths there are not inspected).
-    assert_eq!(strip_heredocs("cat <<'EOF' > f\ndist/secret\nEOF\ncat dist/x"), "cat <<'EOF' > f");
+    assert_eq!(strip_heredocs("cat <<'EOF' > f\ndist/secret\nEOF\ncat dist/x"), "cat <<'EOF' > f\ncat dist/x", "quoted delimiter + args");
+    assert_eq!(strip_heredocs("cat <<\"EOF\" | wc\nx\nEOF\nls"), "cat <<\"EOF\" | wc\nls");
     assert_eq!(strip_heredocs("cat <<-  END\n x\n  END\nls"), "cat <<-  END\nls");
     assert_eq!(strip_heredocs("a << \nb"), "a << \nb", "no delimiter word");
     assert_eq!(strip_heredocs("plain"), "plain");

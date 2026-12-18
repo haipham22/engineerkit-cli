@@ -28,5 +28,7 @@ jobs:
           python-version: "3.12"
       - name: Build release binary
         run: cargo build --release --locked
+      - name: Run Rust unit tests
+        run: cargo test --locked
       - name: Run CLI E2E smoke suite
         run: python tests/cli_smoke_test.py

@@ -50,7 +50,7 @@ fn rx() -> &'static ScoutRegexes {
         broad_pats: [r"^\*\*$", r"^\*$", r"^\*\*/\*$", r"^\*\*/\.\*$", r"^\*\.\w+$", r"^\*\.\{[^}]+\}$", r"^\*\*/\*\.\w+$", r"^\*\*/\*\.\{[^}]+\}$"]
             .iter().map(|p| Regex::new(p).unwrap()).collect(),
         high_risk: [r"/worktrees/[^/]+/?$", r"^\.?/?$", r"^[^/]+/?$"].iter().map(|p| Regex::new(p).unwrap()).collect(),
-        ext_re: Regex::new(r"^\*+\.(\w+)(?:\.?\{|$)").unwrap(),
+        ext_re: Regex::new(r"^(?:\*\*/)?\*+\.(\w+)(?:\.?\{|$)").unwrap(),
     })
 }
 
@@ -85,7 +85,6 @@ fn detect_broad_pattern(tool_input: &Value) -> Option<String> {
         Some(e) => format!("{d}/**/*.{e}"),
         None => format!("{d}/**/*"),
     }).collect();
-    if matches!(ext, Some("ts" | "js")) { sugs.insert(0, format!("src/**/*.{}", ext.unwrap())); }
     sugs.truncate(4);
     let target = if base.is_empty() { "project root" } else { base };
     let list = sugs.iter().map(|s| format!("    - {s}")).collect::<Vec<_>>().join("\n");
@@ -101,7 +100,7 @@ fn strip_heredocs(command: &str) -> String {
     for line in command.lines() {
         if let Some(ref d) = delim { if line.trim() == d { delim = None; } continue; }
         if let Some((_, rhs)) = line.split_once("<<") {
-            let w = rhs.trim_start_matches('-').trim().trim_matches(['\'', '"']).split_whitespace().next().unwrap_or("");
+            let w = rhs.trim_start_matches('-').split_whitespace().next().unwrap_or("").trim_matches(['\'', '"']);
             if !w.is_empty() { delim = Some(w.to_string()); }
         }
         out.push(line);

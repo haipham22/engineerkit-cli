@@ -47,8 +47,9 @@ fn parse_iso_ms_handles_fraction_and_offsets() {
     assert_eq!(parse_iso_ms("1970-01-01T07:00:00+07:00"), Some(0.0));
     assert_eq!(parse_iso_ms("1970-01-01T00:00:00-0130"), Some(5_400_000.0));
     assert_eq!(parse_iso_ms("2024-02-29T12:34:56Z"), Some((19782.0 * 86400.0 + 45296.0) * 1000.0));
-    // NOTE: a trailing "+07" (shorter than 5 chars) is silently treated as UTC.
-    assert_eq!(parse_iso_ms("1970-01-01T00:00:00+07"), Some(0.0));
+    assert_eq!(parse_iso_ms("1970-01-01T07:00:00+07"), Some(0.0), "hour-only offset");
+    assert_eq!(parse_iso_ms("1970-01-01T00:00:00-0130"), Some(5_400_000.0));
+    assert_eq!(parse_iso_ms("1970-01-01T00:00:00+0"), None, "truncated offset");
 }
 
 #[test]
@@ -79,13 +80,13 @@ fn prune_scopes_keeps_only_fresh_entries() {
         "iso-old": {"lastInjectedAt": "2000-01-01T00:00:00Z"},
         "not-object": 5,
         "empty": {},
-        // NOTE: future timestamps (clock skew) count as fresh because only now - t < TTL is checked.
-        "future": {"lastInjectedAt": now + 1.0e9}
+        "far-future": {"lastInjectedAt": now + 1.0e9},
+        "skew": {"lastInjectedAt": now + 1000.0}
     });
     let fresh = prune_scopes(Some(&scopes), now);
     let mut keys: Vec<&str> = fresh.keys().map(String::as_str).collect();
     keys.sort_unstable();
-    assert_eq!(keys, ["future", "pending", "recent"]);
+    assert_eq!(keys, ["pending", "recent", "skew"]);
     assert!(prune_scopes(None, now).is_empty());
     assert!(prune_scopes(Some(&json!([1, 2])), now).is_empty());
 }

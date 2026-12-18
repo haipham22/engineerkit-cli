@@ -51,6 +51,7 @@ pub fn has_transcript_mcp_error(transcript_path: &str) -> bool {
     let blob = lines.join("\n");
     if TRANSCRIPT_ERRORS.iter().any(|m| blob.contains(m)) {
         let lpath = state_file("ek-mcp-fs-error-lease.json");
+        if let Some(p) = lpath.parent() { let _ = fs::create_dir_all(p); }
         let _ = fs::write(lpath, json!({"ts": audit::now_sec_ms(), "tool": "transcript_detected"}).to_string());
         return true;
     }

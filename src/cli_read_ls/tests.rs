@@ -11,9 +11,7 @@ fn parse_inline_range_forms() {
     assert_eq!(parse_inline_range("7"), Some((Some(7), Some(87), None)));
     assert_eq!(parse_inline_range("3-9"), Some((Some(3), Some(9), None)));
     assert_eq!(parse_inline_range("3.9"), Some((Some(3), Some(9), None)));
-    // NOTE: ":-0" is not a valid tail (non-positive) and falls through to the single-number form,
-    // yielding start 0 / end 80 (rendered as lines 1..80). Quirk recorded as current behavior.
-    assert_eq!(parse_inline_range("-0"), Some((Some(0), Some(80), None)));
+    assert_eq!(parse_inline_range("-0"), None, "non-positive tail is invalid");
     assert_eq!(parse_inline_range("abc"), None);
     assert_eq!(parse_inline_range("1-2-3"), None);
 }

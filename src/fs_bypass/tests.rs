@@ -139,12 +139,7 @@ fn transcript_error_detection_sets_lease() {
     assert!(!has_error_lease());
     let bad = s.t.write("bad.jsonl", "ok\n{\"error\": \"MCP filesystem: timed out after 30s\"}\n");
     assert!(has_transcript_mcp_error(bad.to_str().unwrap()));
-    // NOTE: the lease write does not create the state dir (unlike check_or_mark_redirect), so when
-    // EK_FILE_METRICS_DIR does not exist yet the error is reported but the lease is silently lost.
-    assert!(!s.state("ek-mcp-fs-error-lease.json").exists());
-    assert!(!has_error_lease());
-    s.t.dir("state");
-    assert!(has_transcript_mcp_error(bad.to_str().unwrap()));
+    // The lease is persisted even when EK_FILE_METRICS_DIR does not exist yet (dir is created).
     assert_eq!(s.read_json("ek-mcp-fs-error-lease.json")["tool"], "transcript_detected");
     assert!(has_error_lease());
 }
