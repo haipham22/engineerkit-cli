@@ -50,83 +50,132 @@ def main():
 
         # 1. doctor shows Sentry disabled by default when SENTRY_DSN is unset
         rc, doc, _ = ek(["doctor"])
-        assert rc == 0 and "sentry: disabled (default off" in doc, doc
+        assert rc == 0, doc
+        assert "sentry: disabled (default off" in doc, doc
 
         # 2. write (plain compact default, opt-in --diff / --color), ls, read (outline, slice, zip --json-path)
         src_rs = os.path.join(tmp, "pkg", "calc.rs")
         body = "pub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n\npub fn mul(a: i32, b: i32) -> i32 {\n    a * b\n}\n"
         rc, out, err = ek(["write", src_rs], stdin_text=body)
-        assert rc == 0 and "\x1b[" not in out and out.isascii() and "Write(" in out and "calc.rs" in out and "pub fn add" not in out, (rc, out, err)
+        assert rc == 0, (rc, out, err)
+        assert "\x1b[" not in out, (rc, out, err)
+        assert out.isascii(), (rc, out, err)
+        assert "Write(" in out, (rc, out, err)
+        assert "calc.rs" in out, (rc, out, err)
+        assert "pub fn add" not in out, (rc, out, err)
 
         rc, out_plain, _ = ek(["ls", os.path.join(tmp, "pkg")])
-        assert rc == 0 and "\x1b[" not in out_plain and out_plain.isascii() and "[FILE] calc.rs" in out_plain, out_plain
+        assert rc == 0, out_plain
+        assert "\x1b[" not in out_plain, out_plain
+        assert out_plain.isascii(), out_plain
+        assert "[FILE] calc.rs" in out_plain, out_plain
         rc, out_col, _ = ek(["--color", "ls", os.path.join(tmp, "pkg")])
-        assert rc == 0 and "\x1b[" in out_col and "[FILE] calc.rs" in plain(out_col), out_col
+        assert rc == 0, out_col
+        assert "\x1b[" in out_col, out_col
+        assert "[FILE] calc.rs" in plain(out_col), out_col
         rc, out_nocol, _ = ek(["ls", os.path.join(tmp, "pkg"), "--no-color"], extra_env={"EK_COLOR": "1"})
-        assert rc == 0 and "\x1b[" not in out_nocol, out_nocol
+        assert rc == 0, out_nocol
+        assert "\x1b[" not in out_nocol, out_nocol
 
         rc, out, _ = ek(["read", src_rs, "--outline"])
-        assert rc == 0 and "pub fn add" in plain(out) and "pub fn mul" in plain(out), out
+        assert rc == 0, out
+        assert "pub fn add" in plain(out), out
+        assert "pub fn mul" in plain(out), out
         rc, out, _ = ek(["read", f"{src_rs}:5-7"])
-        assert rc == 0 and "pub fn mul" in plain(out) and "pub fn add" not in plain(out), out
+        assert rc == 0, out
+        assert "pub fn mul" in plain(out), out
+        assert "pub fn add" not in plain(out), out
         rc, out_tail, _ = ek(["read", f"{src_rs}:-3"])
-        assert rc == 0 and "pub fn mul" in plain(out_tail) and "pub fn add" not in plain(out_tail), out_tail
+        assert rc == 0, out_tail
+        assert "pub fn mul" in plain(out_tail), out_tail
+        assert "pub fn add" not in plain(out_tail), out_tail
         rc, out_tflag, _ = ek(["read", src_rs, "--tail", "3"])
-        assert rc == 0 and "pub fn mul" in plain(out_tflag) and "pub fn add" not in plain(out_tflag), out_tflag
+        assert rc == 0, out_tflag
+        assert "pub fn mul" in plain(out_tflag), out_tflag
+        assert "pub fn add" not in plain(out_tflag), out_tflag
         rc, out_open, _ = ek(["read", f"{src_rs}:5-"])
-        assert rc == 0 and "pub fn mul" in plain(out_open) and "pub fn add" not in plain(out_open), out_open
+        assert rc == 0, out_open
+        assert "pub fn mul" in plain(out_open), out_open
+        assert "pub fn add" not in plain(out_open), out_open
 
         zpath = os.path.join(tmp, "bundle.zip")
         with zipfile.ZipFile(zpath, "w") as zf:
             zf.writestr("meta/info.json", '{"version": "0.1.0"}')
         rc, out, _ = ek(["read", zpath, "--entry", "meta/info.json", "--json-path", "version"])
-        assert rc == 0 and out == "0.1.0" and "\x1b[" not in out, out
+        assert rc == 0, out
+        assert out == "0.1.0", out
+        assert "\x1b[" not in out, out
 
         # 3. grep, edit, patch, patch-json, replace, rm (-f, protected path guard)
         rc, out, _ = ek(["grep", "pub fn mul", os.path.join(tmp, "pkg"), "-g", "*.rs"])
-        assert rc == 0 and out.isascii() and "GREP" in out and "calc.rs:5:" in out, out
+        assert rc == 0, out
+        assert out.isascii(), out
+        assert "GREP" in out, out
+        assert "calc.rs:5:" in out, out
 
         rc_bad, _, err_bad = ek(["edit", src_rs, "--old", "a + b"])
-        assert rc_bad == 2 and "matching --old and --new" in err_bad, (rc_bad, err_bad)
+        assert rc_bad == 2, (rc_bad, err_bad)
+        assert "matching --old and --new" in err_bad, (rc_bad, err_bad)
         rc, out, _ = ek(["edit", src_rs, "--old", "a + b", "--new", "a + b + 0", "--old", "a * b", "--new", "a * b * 1"])
-        assert rc == 0 and "\x1b[" not in out and out.isascii() and "Update(" in out and "a + b + 0" not in out, out
+        assert rc == 0, out
+        assert "\x1b[" not in out, out
+        assert out.isascii(), out
+        assert "Update(" in out, out
+        assert "a + b + 0" not in out, out
         rc, out_diff, _ = ek(["edit", src_rs, "--old", "a + b + 0", "--new", "a + b + 1", "--diff"])
-        assert rc == 0 and "\x1b[" not in out_diff and "Update(" in out_diff and "a + b + 1" not in out_diff, out_diff
+        assert rc == 0, out_diff
+        assert "\x1b[" not in out_diff, out_diff
+        assert "Update(" in out_diff, out_diff
+        assert "a + b + 1" not in out_diff, out_diff
         rc, out_rgb, _ = ek(["edit", src_rs, "--old", "a + b + 1", "--new", "a + b + 0", "--diff", "--color"])
-        assert rc == 0 and "\x1b[38;2;" in out_rgb and "a + b + 0" not in plain(out_rgb), out_rgb
+        assert rc == 0, out_rgb
+        assert "\x1b[38;2;" in out_rgb, out_rgb
+        assert "a + b + 0" not in plain(out_rgb), out_rgb
         rc, out_nodiff, _ = ek(["edit", src_rs, "--old", "a + b + 0", "--new", "a + b + 2", "--no-diff"], extra_env={"EK_DIFF": "1", "EK_COLOR": "1"})
-        assert rc == 0 and "\x1b[" in out_nodiff and "a + b + 2" not in plain(out_nodiff), out_nodiff
+        assert rc == 0, out_nodiff
+        assert "\x1b[" in out_nodiff, out_nodiff
+        assert "a + b + 2" not in plain(out_nodiff), out_nodiff
 
         rc, out, _ = ek(["patch", src_rs, "--start", "pub fn mul(", "--end", "}"], stdin_text="pub fn mul(a: i32, b: i32) -> i32 {\n    (a * b) * 1\n}")
-        assert rc == 0 and "Update(" in plain(out), out
+        assert rc == 0, out
+        assert "Update(" in plain(out), out
 
         jfile = os.path.join(tmp, "cfg.json")
         ek(["write", jfile], stdin_text='{"a":{"old":1},"keep":true}')
         rc, out, _ = ek(["patch-json", jfile, "--set", "a.new=[1,2]", "--del", "a.old"])
-        assert rc == 0 and "Update(" in plain(out) and "~ a.new" in plain(out), out
+        assert rc == 0, out
+        assert "Update(" in plain(out), out
+        assert "~ a.new" in plain(out), out
 
         rc, out, _ = ek(["replace", "mul", "multiply", os.path.join(tmp, "pkg"), "-g", "*.rs"])
-        assert rc == 0 and "REPLACE" in plain(out), out
+        assert rc == 0, out
+        assert "REPLACE" in plain(out), out
 
         rc, out, _ = ek(["rm", jfile])
-        assert rc == 0 and "Delete(" in plain(out) and not os.path.exists(jfile), out
+        assert rc == 0, out
+        assert "Delete(" in plain(out), out
+        assert not os.path.exists(jfile), out
         rc, out, _ = ek(["rm", "-f", jfile])
-        assert rc == 0 and "already absent" in plain(out), out
+        assert rc == 0, out
+        assert "already absent" in plain(out), out
         rc, _, err = ek(["rm", "-rf", "."])
-        assert rc != 0 and "protected" in err, (rc, err)
+        assert rc != 0, (rc, err)
+        assert "protected" in err, (rc, err)
 
         # 4. Privacy guard + multi-line heredoc scout guard
         env_p = os.path.join(tmp, ".env")
         open(env_p, "w", encoding="utf-8").write("SECRET=1\n")
         rc, _, err = ek(["read", env_p])
-        assert rc == 2 and "APPROVED:" in err, (rc, err)
+        assert rc == 2, (rc, err)
+        assert "APPROVED:" in err, (rc, err)
 
         hd = "ek write x.rs <<'EOF'\nlet target = 1;\nEOF\nmise exec -- cargo test"
         rc, out_hd, _ = ek(
             ["hooks", "pre-tool"],
             stdin_text=json.dumps({"conversationId": "c1", "workspacePaths": [tmp], "cwd": tmp, "hookEventName": "PreToolUse", "toolCall": {"name": "run_command", "args": {"CommandLine": hd}}}),
         )
-        assert rc == 0 and json.loads(out_hd)["decision"] == "allow", out_hd
+        assert rc == 0, out_hd
+        assert json.loads(out_hd)["decision"] == "allow", out_hd
 
         # 5. Sentry stays silent when SENTRY_DSN is unset, and sends Envelope v7 when SENTRY_DSN is provided
         envelopes = []
@@ -146,11 +195,15 @@ def main():
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         try:
             rc, out_off, _ = ek(["hooks", "pre-tool", "--__selftest-panic"], stdin_text="{}")
-            assert rc == 0 and json.loads(out_off) == {"decision": "allow"} and len(envelopes) == 0
+            assert rc == 0
+            assert json.loads(out_off) == {"decision": "allow"}
+            assert len(envelopes) == 0
 
             dsn = f"http://pub123@127.0.0.1:{srv.server_port}/4242"
             rc, out_on, _ = ek(["hooks", "pre-tool", "--__selftest-panic"], stdin_text="{}", extra_env={"SENTRY_DSN": dsn})
-            assert rc == 0 and json.loads(out_on) == {"decision": "allow"} and len(envelopes) == 1
+            assert rc == 0
+            assert json.loads(out_on) == {"decision": "allow"}
+            assert len(envelopes) == 1
             assert envelopes[0][0] == "/api/4242/envelope/"
         finally:
             srv.shutdown()
@@ -161,13 +214,17 @@ def main():
         sid = "smoke-udiff-1"
         uenv = {"ANTIGRAVITY_CONVERSATION_ID": sid, "EK_DIFF_QUEUE_DIR": qdir}
         rc, out_u, _ = ek(["edit", src_rs, "--old", "a + b + 2", "--new", "a + b + 3"], extra_env=uenv)
-        assert rc == 0 and "a + b + 3" not in out_u, out_u
+        assert rc == 0, out_u
+        assert "a + b + 3" not in out_u, out_u
         pev = json.dumps({"hookEventName": "PostInvocation", "conversationId": sid, "cwd": tmp, "workspacePaths": [tmp]})
         rc, out_pi, _ = ek(["hooks", "post-invocation"], stdin_text=pev, extra_env=uenv)
         pi_sm = json.loads(out_pi)["injectSteps"][0]["systemMessage"]
-        assert rc == 0 and pi_sm["systemMessage"] == "" and "+    a + b + 3" in pi_sm["metadata"]["user_markdown"], pi_sm
+        assert rc == 0, pi_sm
+        assert pi_sm["systemMessage"] == "", pi_sm
+        assert "+    a + b + 3" in pi_sm["metadata"]["user_markdown"], pi_sm
         rc, out_pi2, _ = ek(["hooks", "post-invocation"], stdin_text=pev, extra_env=uenv)
-        assert rc == 0 and json.loads(out_pi2) == {}, out_pi2
+        assert rc == 0, out_pi2
+        assert json.loads(out_pi2) == {}, out_pi2
 
         cc_env = {"CLAUDECODE": "1", "EK_DIFF_QUEUE_DIR": qdir}
         rc, _, _ = ek(["edit", src_rs, "--old", "a + b + 3", "--new", "a + b + 4"], extra_env=cc_env)
@@ -175,7 +232,9 @@ def main():
         cc_ev = json.dumps({"session_id": "cc-smoke", "cwd": tmp, "tool_name": "Bash", "tool_input": {"command": "ek edit"}})
         rc, out_cc, _ = ek(["hooks", "post-tool"], stdin_text=cc_ev, extra_env=cc_env)
         cc_obj = json.loads(out_cc)
-        assert rc == 0 and cc_obj.get("continue") is True and "+    a + b + 4" in cc_obj.get("systemMessage", ""), cc_obj
+        assert rc == 0, cc_obj
+        assert cc_obj.get("continue") is True, cc_obj
+        assert "+    a + b + 4" in cc_obj.get("systemMessage", ""), cc_obj
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     import cli_ls_sort_test

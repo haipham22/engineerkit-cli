@@ -56,7 +56,7 @@ def fallback_commit_notes(tag: str) -> str:
     for subj in (s.strip() for s in log.stdout.splitlines() if s.strip()):
         matched = False
         for prefix, hdr in GROUPS:
-            if subj.startswith(f"{prefix}:") or subj.startswith(f"{prefix}("):
+            if subj.startswith((f"{prefix}:", f"{prefix}(")):
                 buckets[hdr].append(f"* {subj}")
                 matched = True
                 break
@@ -71,7 +71,7 @@ def fallback_commit_notes(tag: str) -> str:
     return "\n\n".join(parts).strip()
 
 
-def main() -> int:
+def main() -> None:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("version")
@@ -81,12 +81,11 @@ def main() -> int:
 
     if args.cmd == "version":
         print(read_cargo_version(ROOT / "Cargo.toml"))
-        return 0
+        return
     ver = args.version.lstrip("v")
     notes = extract_changelog_notes(ROOT / "CHANGELOG.md", ver) or fallback_commit_notes(f"v{ver}")
     print(notes)
-    return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()
