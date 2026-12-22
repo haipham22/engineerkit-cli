@@ -27,6 +27,8 @@ mod scout_match;
 mod sentry;
 mod shell_parse;
 mod shell_read;
+#[allow(dead_code)] // spike: wired into grep/read once the 5-target build is proven
+mod symbol_scope;
 mod user_diff;
 mod write_guards;
 mod write_helpers;
