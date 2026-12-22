@@ -110,14 +110,14 @@ pub fn find_defs(name: &str, src: &str, query: &str) -> Option<Vec<Scope>> {
     if let Some(tree) = parse(lang, src) { collect_defs(lang, tree.root_node(), src, &mut Vec::new(), &mut all); }
     Some(all.into_iter()
         .filter(|s| s.path == q || s.path.ends_with(&format!("/{q}")))
-        .filter(|s| at.map_or(true, |n| s.start == n))
+        .filter(|s| at.is_none_or(|n| s.start == n))
         .collect())
 }
 
 /// True when tree-sitter recovered from at least one syntax error; `None` when the language is unsupported.
 pub fn has_syntax_error(name: &str, src: &str) -> Option<bool> {
     let lang = lang_for(name)?;
-    Some(parse(lang, src).map_or(false, |t| t.root_node().has_error()))
+    Some(parse(lang, src).is_some_and(|t| t.root_node().has_error()))
 }
 
 #[cfg(test)]
