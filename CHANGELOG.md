@@ -1,3 +1,28 @@
+## [0.1.15] (2026-12-22)
+
+### 🚀 Features
+
+* **cli (`ek grep --scope`):** append one `↳ file:start-end Outer/name ← lines` line per enclosing definition of the matches, parsed by embedded tree-sitter (py, pyi, js, jsx, mjs, cjs, ts, mts, cts, tsx, go, rs, java); scopes are keyed by start line so overloads and same-name redefinitions stay separate
+* **cli (`ek read --def`):** read exactly one definition by `name`, `Outer/name`, or `name@line`; an ambiguous name exits `1` listing the `@line` candidates instead of guessing
+* **hooks (`post-tool`):** annotate Claude Code's native `Grep` content results with the same enclosing definitions via `additionalContext` (disable with `.ek.json` `hooks."grep-scope": false`)
+* **hooks (session guidance):** advertise `ek grep --scope` and `ek read --def` in the file-tool routing notice
+
+### ⚡ Performance
+
+* **cli (`ek patch`):** `.py`/`.pyi` syntax check runs in-process with tree-sitter; the `python3` AST subprocess now runs only to confirm a suspected error, so grammar lag never blocks a valid patch
+
+### 🐛 Bug Fixes
+
+* clippy clean on all targets (`int_plus_one`, `needless_range_loop`, `needless_lifetimes`, `unnecessary_map_or`)
+
+### 👷 CI
+
+* add Dependabot for `cargo` and `github-actions` (weekly, grouped)
+
+### 📦 Build
+
+* binary grows from ~2.4 MB to ~8 MB (tree-sitter runtime + 7 grammars, C compiled per release triple)
+
 ## [0.1.14] (2026-12-18)
 
 ### 🐛 Bug Fixes
