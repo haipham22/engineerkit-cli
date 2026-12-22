@@ -1,4 +1,4 @@
-use tree_sitter::{Node, Parser, Tree};
+use tree_sitter::{Language, Node, Parser, Tree};
 
 /// One definition enclosing a matched line; `start` (1-based) is the identity — names alone collide on overloads.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -8,38 +8,76 @@ pub struct Scope {
     pub end: usize,
 }
 
-fn parse_python(src: &str) -> Option<Tree> {
+/// Grammar plus the definition node kinds that name a scope, each with the field holding its name.
+struct Lang {
+    exts: &'static [&'static str],
+    language: fn() -> Language,
+    defs: &'static [(&'static str, &'static str)],
+}
+
+const JS_DEFS: &[(&str, &str)] = &[
+    ("function_declaration", "name"), ("generator_function_declaration", "name"),
+    ("class_declaration", "name"), ("method_definition", "name"), ("variable_declarator", "name"),
+];
+const TS_DEFS: &[(&str, &str)] = &[
+    ("function_declaration", "name"), ("generator_function_declaration", "name"), ("function_signature", "name"),
+    ("class_declaration", "name"), ("abstract_class_declaration", "name"), ("interface_declaration", "name"),
+    ("method_definition", "name"), ("method_signature", "name"), ("abstract_method_signature", "name"),
+    ("variable_declarator", "name"),
+];
+
+const LANGS: &[Lang] = &[
+    Lang { exts: &["py", "pyi"], language: || tree_sitter_python::LANGUAGE.into(),
+        defs: &[("function_definition", "name"), ("class_definition", "name")] },
+    Lang { exts: &["js", "jsx", "mjs", "cjs"], language: || tree_sitter_javascript::LANGUAGE.into(), defs: JS_DEFS },
+    Lang { exts: &["ts", "mts", "cts"], language: || tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(), defs: TS_DEFS },
+    Lang { exts: &["tsx"], language: || tree_sitter_typescript::LANGUAGE_TSX.into(), defs: TS_DEFS },
+    Lang { exts: &["go"], language: || tree_sitter_go::LANGUAGE.into(),
+        defs: &[("function_declaration", "name"), ("method_declaration", "name"), ("type_spec", "name")] },
+    Lang { exts: &["rs"], language: || tree_sitter_rust::LANGUAGE.into(),
+        defs: &[("function_item", "name"), ("impl_item", "type"), ("trait_item", "name"), ("struct_item", "name"),
+            ("enum_item", "name"), ("mod_item", "name")] },
+    Lang { exts: &["java"], language: || tree_sitter_java::LANGUAGE.into(),
+        defs: &[("class_declaration", "name"), ("interface_declaration", "name"), ("enum_declaration", "name"),
+            ("record_declaration", "name"), ("method_declaration", "name"), ("constructor_declaration", "name")] },
+];
+
+fn lang_for(name: &str) -> Option<&'static Lang> {
+    let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    LANGS.iter().find(|l| l.exts.contains(&ext.as_str()))
+}
+
+fn parse(lang: &Lang, src: &str) -> Option<Tree> {
     let mut parser = Parser::new();
-    parser.set_language(&tree_sitter_python::LANGUAGE.into()).ok()?;
+    parser.set_language(&(lang.language)()).ok()?;
     parser.parse(src, None)
 }
 
-fn def_name<'a>(node: Node, src: &'a str) -> Option<&'a str> {
-    match node.kind() {
-        "function_definition" | "class_definition" => node.child_by_field_name("name")?.utf8_text(src.as_bytes()).ok(),
-        _ => None,
+fn def_name<'a>(lang: &Lang, node: Node, src: &'a str) -> Option<&'a str> {
+    let field = lang.defs.iter().find(|(kind, _)| *kind == node.kind())?.1;
+    // `const f = () => {}` names a scope; plain `const x = 1` does not.
+    if node.kind() == "variable_declarator" {
+        let value = node.child_by_field_name("value")?.kind();
+        if !matches!(value, "arrow_function" | "function_expression" | "function" | "generator_function") { return None; }
     }
+    node.child_by_field_name(field)?.utf8_text(src.as_bytes()).ok()
 }
 
 /// Scopes for a file whose extension has a grammar; `None` when the language is unsupported.
 pub fn scopes_for_file(name: &str, src: &str, lines: &[usize]) -> Option<Vec<Option<Scope>>> {
-    let ext = name.rsplit_once('.')?.1;
-    matches!(ext, "py" | "pyi").then(|| enclosing_scopes(src, lines))
+    let lang = lang_for(name)?;
+    let Some(tree) = parse(lang, src) else { return Some(vec![None; lines.len()]) };
+    Some(lines.iter().map(|&line| innermost(lang, tree.root_node(), src, line.saturating_sub(1))).collect())
 }
 
-/// Innermost definition containing each 1-based `line`, as `Outer/inner`; `None` for module-level lines.
-pub fn enclosing_scopes(src: &str, lines: &[usize]) -> Vec<Option<Scope>> {
-    let Some(tree) = parse_python(src) else { return vec![None; lines.len()] };
-    lines.iter().map(|&line| innermost(tree.root_node(), src, line.saturating_sub(1))).collect()
-}
-
-fn innermost(root: Node, src: &str, row: usize) -> Option<Scope> {
+/// Innermost definition containing the 0-based `row`, as `Outer/inner`; `None` for top-level rows.
+fn innermost(lang: &Lang, root: Node, src: &str, row: usize) -> Option<Scope> {
     let (mut node, mut names, mut best) = (root, Vec::new(), None);
     'descend: loop {
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
             if child.start_position().row <= row && row <= child.end_position().row {
-                if let Some(name) = def_name(child, src) {
+                if let Some(name) = def_name(lang, child, src) {
                     names.push(name);
                     best = Some(Scope { path: names.join("/"), start: child.start_position().row + 1, end: child.end_position().row + 1 });
                 }
@@ -52,9 +90,10 @@ fn innermost(root: Node, src: &str, row: usize) -> Option<Scope> {
 }
 
 #[allow(dead_code)] // pending: replaces the python3 AST subprocess in `ek patch`
-/// True when tree-sitter recovered from at least one syntax error.
-pub fn has_syntax_error(src: &str) -> bool {
-    parse_python(src).map_or(false, |t| t.root_node().has_error())
+/// True when tree-sitter recovered from at least one syntax error; `None` when the language is unsupported.
+pub fn has_syntax_error(name: &str, src: &str) -> Option<bool> {
+    let lang = lang_for(name)?;
+    Some(parse(lang, src).map_or(false, |t| t.root_node().has_error()))
 }
 
 #[cfg(test)]
