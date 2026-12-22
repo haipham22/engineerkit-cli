@@ -1,5 +1,6 @@
 use crate::adapter::{self, NormalizedEvent, Runtime};
 use crate::audit;
+use crate::grep_scope_hook;
 use crate::dev_rules;
 use crate::fs_router::{self, FsRouteOutcome};
 use crate::metrics_tap;
@@ -158,7 +159,7 @@ pub fn run_post_tool(payload: &Value, t0: Instant) -> i32 {
     let ctx = if matches!(ev.tool_name.as_str(), "Edit" | "Write" | "MultiEdit") {
         post_and_session::evaluate_post_edit_reminder(&ev, &cfg)
     } else {
-        None
+        grep_scope_hook::annotate_grep(payload, &ev, &cfg)
     };
     let sys_msg = if matches!(ev.tool_name.as_str(), "Bash" | "Edit" | "Write" | "MultiEdit") {
         user_diff::flush_user_diffs(&ev, &cfg)

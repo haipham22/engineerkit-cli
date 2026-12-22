@@ -16,6 +16,7 @@ mod dev_rules_env;
 mod fs_bypass;
 mod fs_paths;
 mod fs_router;
+mod grep_scope_hook;
 mod lifecycle;
 mod metrics_tap;
 mod notice_flush;

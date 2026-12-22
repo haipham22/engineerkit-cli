@@ -91,7 +91,7 @@ fn mark_matches(lines: &[&str], rx: &Regex, ctx: usize, files_only: bool) -> (Ve
 }
 
 /// One `rel:start-end Outer/inner ← l1,l2` line per enclosing definition, keyed by start line so overloads stay apart.
-fn render_scopes(name: &str, text: &str, rel: &str, hits: &[usize], out_lines: &mut Vec<String>) {
+pub(crate) fn render_scopes(name: &str, text: &str, rel: &str, hits: &[usize], out_lines: &mut Vec<String>) {
     let lines: Vec<usize> = hits.iter().map(|i| i + 1).collect();
     let Some(scopes) = scopes_for_file(name, text, &lines) else { return };
     let mut by_start: BTreeMap<usize, (Scope, Vec<usize>)> = BTreeMap::new();
