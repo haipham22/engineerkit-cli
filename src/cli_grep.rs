@@ -3,15 +3,17 @@ use crate::cli_style::{badge, consume_display_flag, fmt_path, paint, use_color, 
 use crate::fs_paths::has_binary_ext;
 use crate::privacy;
 use crate::scout_match::DEFAULT_PATTERNS;
+use crate::symbol_scope::{scopes_for_file, Scope};
 use crate::write_helpers::glob_regex;
 use regex::{Regex, RegexBuilder};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 const MAX_SCAN_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
-struct GrepOpts { pat: Option<String>, scope_dir: String, glob_pat: Option<String>, ctx: usize, files_only: bool, fixed: bool, icase: bool, max_c: usize }
+struct GrepOpts { pat: Option<String>, scope_dir: String, glob_pat: Option<String>, ctx: usize, files_only: bool, fixed: bool, icase: bool, scope: bool, max_c: usize }
 
 fn is_scannable_file(p: &Path, name: &str) -> bool {
     p.is_file() && !has_binary_ext(name) && !privacy::is_privacy_sensitive(name)
@@ -50,8 +52,9 @@ fn apply_grep_arg(args: &[String], i: usize, o: &mut GrepOpts) -> Result<usize, 
         ("-l" | "--files-only" | "--files-with-matches", _) => { o.files_only = true; return Ok(1); }
         ("-F" | "--fixed" | "--fixed-strings", _) => { o.fixed = true; return Ok(1); }
         ("-i" | "--ignore-case", _) => { o.icase = true; return Ok(1); }
+        ("--scope", _) => { o.scope = true; return Ok(1); }
         (tok, _) if consume_display_flag(tok) => return Ok(1),
-        ("-h" | "--help", _) => { println!("Usage: ek grep <pattern> [dir_or_file] [-g <glob>] [-C <ctx>] [-l] [-F] [-i]"); return Err(0); }
+        ("-h" | "--help", _) => { println!("Usage: ek grep <pattern> [dir_or_file] [-g <glob>] [-C <ctx>] [-l] [-F] [-i] [--scope]"); return Err(0); }
         (tok, _) if !tok.starts_with('-') => {
             if o.pat.is_none() { o.pat = Some(tok.to_string()); } else { o.scope_dir = tok.to_string(); }
             return Ok(1);
@@ -62,7 +65,7 @@ fn apply_grep_arg(args: &[String], i: usize, o: &mut GrepOpts) -> Result<usize, 
 }
 
 fn parse_grep_args(args: &[String]) -> Result<GrepOpts, i32> {
-    let mut o = GrepOpts { pat: None, scope_dir: ".".to_string(), glob_pat: None, ctx: 0, files_only: false, fixed: false, icase: false, max_c: TARGETED_MAX_OUT };
+    let mut o = GrepOpts { pat: None, scope_dir: ".".to_string(), glob_pat: None, ctx: 0, files_only: false, fixed: false, icase: false, scope: false, max_c: TARGETED_MAX_OUT };
     let mut i = 0usize;
     while i < args.len() { i += apply_grep_arg(args, i, &mut o)?; }
     Ok(o)
@@ -76,15 +79,30 @@ fn display_rel(fp: &Path, base_path: &Path) -> String {
     }
 }
 
-/// Marks lines to keep (match + context); stops at the first match when `files_only`.
-fn mark_matches(lines: &[&str], rx: &Regex, ctx: usize, files_only: bool) -> (Vec<bool>, usize) {
-    let (mut keep, mut f_matches) = (vec![false; lines.len()], 0usize);
+/// Marks lines to keep (match + context) and returns 0-based match indexes; stops at the first match when `files_only`.
+fn mark_matches(lines: &[&str], rx: &Regex, ctx: usize, files_only: bool) -> (Vec<bool>, Vec<usize>) {
+    let (mut keep, mut hits) = (vec![false; lines.len()], Vec::new());
     for idx in lines.iter().enumerate().filter(|(_, l)| rx.is_match(l)).map(|(idx, _)| idx) {
-        f_matches += 1;
+        hits.push(idx);
         if files_only { break; }
         for flag in &mut keep[idx.saturating_sub(ctx)..(idx + ctx + 1).min(lines.len())] { *flag = true; }
     }
-    (keep, f_matches)
+    (keep, hits)
+}
+
+/// One `rel:start-end Outer/inner ← l1,l2` line per enclosing definition, keyed by start line so overloads stay apart.
+fn render_scopes(name: &str, text: &str, rel: &str, hits: &[usize], out_lines: &mut Vec<String>) {
+    let lines: Vec<usize> = hits.iter().map(|i| i + 1).collect();
+    let Some(scopes) = scopes_for_file(name, text, &lines) else { return };
+    let mut by_start: BTreeMap<usize, (Scope, Vec<usize>)> = BTreeMap::new();
+    for (line, sc) in lines.iter().zip(scopes) {
+        let Some(sc) = sc else { continue };
+        by_start.entry(sc.start).or_insert_with(|| (sc, Vec::new())).1.push(*line);
+    }
+    for (sc, ls) in by_start.values() {
+        let ls: Vec<String> = ls.iter().map(|l| l.to_string()).collect();
+        out_lines.push(paint(DIM, &format!("  ↳ {rel}:{}-{} {} ← {}", sc.start, sc.end, sc.path, ls.join(","))));
+    }
 }
 
 fn render_hits(lines: &[&str], keep: &[bool], rel: &str, rx: &Regex, out_lines: &mut Vec<String>) {
@@ -104,11 +122,16 @@ fn scan_file(fp: &Path, base_path: &Path, rx: &Regex, o: &GrepOpts, t: &mut Scan
     t.raw_scanned += text.len();
     let rel = display_rel(fp, base_path);
     let lines: Vec<&str> = text.lines().collect();
-    let (keep, f_matches) = mark_matches(&lines, rx, o.ctx, o.files_only);
-    if f_matches == 0 { return; }
+    let (keep, hits) = mark_matches(&lines, rx, o.ctx, o.files_only);
+    if hits.is_empty() { return; }
     t.file_hits += 1;
-    t.match_count += f_matches;
-    if o.files_only { t.out_lines.push(paint(CYAN, &rel)); } else { render_hits(&lines, &keep, &rel, rx, &mut t.out_lines); }
+    t.match_count += hits.len();
+    if o.files_only { t.out_lines.push(paint(CYAN, &rel)); return; }
+    render_hits(&lines, &keep, &rel, rx, &mut t.out_lines);
+    if o.scope {
+        let name = fp.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        render_scopes(name, &text, &rel, &hits, &mut t.out_lines);
+    }
 }
 
 pub fn run_cli_grep(args: &[String]) -> i32 {
@@ -137,3 +160,6 @@ pub fn run_cli_grep(args: &[String]) -> i32 {
     println!("{out}");
     0
 }
+
+#[cfg(test)]
+mod tests;

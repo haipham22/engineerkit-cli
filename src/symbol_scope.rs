@@ -21,6 +21,12 @@ fn def_name<'a>(node: Node, src: &'a str) -> Option<&'a str> {
     }
 }
 
+/// Scopes for a file whose extension has a grammar; `None` when the language is unsupported.
+pub fn scopes_for_file(name: &str, src: &str, lines: &[usize]) -> Option<Vec<Option<Scope>>> {
+    let ext = name.rsplit_once('.')?.1;
+    matches!(ext, "py" | "pyi").then(|| enclosing_scopes(src, lines))
+}
+
 /// Innermost definition containing each 1-based `line`, as `Outer/inner`; `None` for module-level lines.
 pub fn enclosing_scopes(src: &str, lines: &[usize]) -> Vec<Option<Scope>> {
     let Some(tree) = parse_python(src) else { return vec![None; lines.len()] };
@@ -45,6 +51,7 @@ fn innermost(root: Node, src: &str, row: usize) -> Option<Scope> {
     }
 }
 
+#[allow(dead_code)] // pending: replaces the python3 AST subprocess in `ek patch`
 /// True when tree-sitter recovered from at least one syntax error.
 pub fn has_syntax_error(src: &str) -> bool {
     parse_python(src).map_or(false, |t| t.root_node().has_error())
