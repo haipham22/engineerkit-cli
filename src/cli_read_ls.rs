@@ -4,6 +4,7 @@ use crate::cli_output::{
 };
 use crate::cli_style::{badge, fmt_path, gutter, paint, use_color, B_BLUE, B_YELLOW, DIM, GREEN};
 use crate::fs_paths::is_archive_path;
+use crate::symbol_scope::find_defs;
 use regex::Regex;
 use std::fs;
 use std::path::Path;
@@ -127,13 +128,31 @@ fn render_block(content: &str, fpath: &str, o: &ReadOpts, eff: Slice) -> Result<
     Ok(format!("{hdr} {p_disp}  ({} lines)\n{}", all.len(), condense_output(content, cap, Some(&all))))
 }
 
+/// Resolves `--def` to one definition's line range; ambiguity lists the candidates instead of guessing.
+fn def_range(fpath: &str, content: &str, q: &str) -> Result<Slice, String> {
+    let name = Path::new(fpath).file_name().and_then(|n| n.to_str()).unwrap_or(fpath);
+    let defs = find_defs(name, content, q).ok_or_else(|| format!("{fpath}: no grammar for --def (supported: py, js, ts, tsx, go, rs, java)"))?;
+    match defs.as_slice() {
+        [] => Err(format!("{fpath}: no definition matches '{q}'")),
+        [d] => Ok((Some(d.start), Some(d.end))),
+        many => {
+            let list: Vec<String> = many.iter().map(|d| format!("  {}@{} ({}-{})", d.path, d.start, d.start, d.end)).collect();
+            Err(format!("{fpath}: '{q}' matches {} definitions — pick one with @line:\n{}", many.len(), list.join("\n")))
+        }
+    }
+}
+
 /// Reads and renders one file argument; returns (block, raw byte count, was sliced).
 fn read_one(f_arg: &str, o: &ReadOpts) -> Result<(String, usize, bool), i32> {
     let (fpath_raw, inline_s, inline_e, inline_tail) = parse_file_slice(f_arg);
     let fpath = check_cli_privacy(&fpath_raw).map_err(|m| { eprintln!("error: {m}"); 2 })?;
     let res = if is_archive_path(fpath) { read_archive_text(fpath, o.entry.as_deref()) } else { fs::read_to_string(fpath).map_err(|e| e.to_string()) };
     let content = res.map_err(|e| { eprintln!("error: {fpath}: {e}"); 1 })?;
-    let eff = effective_range((o.s_line.or(inline_s), o.e_line.or(inline_e)), inline_tail.or(o.tail_n), content.lines().count());
+    let explicit = match o.def.as_deref() {
+        Some(q) => def_range(fpath, &content, q).map_err(|m| { eprintln!("error: {m}"); 1 })?,
+        None => (o.s_line.or(inline_s), o.e_line.or(inline_e)),
+    };
+    let eff = effective_range(explicit, inline_tail.or(o.tail_n), content.lines().count());
     let block = render_block(&content, fpath, o, eff)?;
     Ok((block, content.len(), eff.0.is_some() || eff.1.is_some()))
 }

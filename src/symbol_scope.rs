@@ -89,6 +89,31 @@ fn innermost(lang: &Lang, root: Node, src: &str, row: usize) -> Option<Scope> {
     }
 }
 
+fn collect_defs(lang: &Lang, node: Node, src: &str, names: &mut Vec<String>, out: &mut Vec<Scope>) {
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        let named = def_name(lang, child, src).map(|n| names.push(n.to_string())).is_some();
+        if named { out.push(Scope { path: names.join("/"), start: child.start_position().row + 1, end: child.end_position().row + 1 }); }
+        collect_defs(lang, child, src, names, out);
+        if named { names.pop(); }
+    }
+}
+
+/// Definitions matching `query` (`name`, `Outer/name`, optionally `@start`); `None` when the language is unsupported.
+pub fn find_defs(name: &str, src: &str, query: &str) -> Option<Vec<Scope>> {
+    let lang = lang_for(name)?;
+    let (q, at) = match query.rsplit_once('@').map(|(q, n)| (q, n.parse::<usize>())) {
+        Some((q, Ok(n))) => (q, Some(n)),
+        _ => (query, None),
+    };
+    let mut all = Vec::new();
+    if let Some(tree) = parse(lang, src) { collect_defs(lang, tree.root_node(), src, &mut Vec::new(), &mut all); }
+    Some(all.into_iter()
+        .filter(|s| s.path == q || s.path.ends_with(&format!("/{q}")))
+        .filter(|s| at.map_or(true, |n| s.start == n))
+        .collect())
+}
+
 #[allow(dead_code)] // pending: replaces the python3 AST subprocess in `ek patch`
 /// True when tree-sitter recovered from at least one syntax error; `None` when the language is unsupported.
 pub fn has_syntax_error(name: &str, src: &str) -> Option<bool> {

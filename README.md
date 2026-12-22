@@ -76,7 +76,7 @@ cargo install --git https://github.com/haipham22/engineerkit-cli
 ```sh
 ek ls [dir] [-R] [--sort name|lines|size|mtime] [-r] [-g '<regex>'] [-s 1 -e 50]
 ek grep '<pattern>' [dir_or_files...] [-g '*.rs'] [-C 2] [-l] [-F] [-i] [--scope]  # --scope: enclosing def per match (py, js, ts, tsx, go, rs, java)
-ek read <file[:start-end|:-N|:N-]...> [--outline] [-t|--tail N] [-g '<pat>' -C 2] [--json-path a.b] [--entry inner/path]
+ek read <file[:start-end|:-N|:N-]...> [--outline] [-t|--tail N] [-g '<pat>' -C 2] [--json-path a.b] [--entry inner/path] [--def Name|Outer/name|name@line]
 ek sort [file...] [-u] [-n] [-h] [-r] [-i] [-k <col>] [-t <sep>] [-w|--write] [-s 1 -e 50]
 ek write <file> [--text '...']            # or pass content via stdin / heredoc
 ek edit <file> --old '...' --new '...' [--old '...' --new '...']

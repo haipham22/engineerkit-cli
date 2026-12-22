@@ -89,3 +89,14 @@ fn typescript_overload_signatures_stay_apart() {
     assert_eq!(scope("pets.ts", src, 3), Some(("Pets/getPet".into(), 3, 3)));
     assert_eq!(scope("pets.ts", src, 5), Some(("Pets/getPet".into(), 4, 6)));
 }
+
+#[test]
+fn find_defs_matches_suffix_and_start_line() {
+    let src = "class PetApi {\n  Pet getPet(int id) {\n    return find(id);\n  }\n  Pet getPet(String name) {\n    return byName(name);\n  }\n}\n";
+    let starts = |q: &str| find_defs("PetApi.java", src, q).unwrap().iter().map(|s| s.start).collect::<Vec<_>>();
+    assert_eq!(starts("getPet"), vec![2, 5]);
+    assert_eq!(starts("PetApi/getPet@5"), vec![5]);
+    assert_eq!(starts("PetApi"), vec![1]);
+    assert!(starts("etPet").is_empty());
+    assert!(find_defs("a.txt", "x", "x").is_none());
+}
