@@ -80,13 +80,13 @@ pub fn condense_output(raw: &str, max_chars: usize, full_file_lines: Option<&[&s
     let head_budget = (max_chars * 7) / 10;
     let tail_budget = max_chars.saturating_sub(head_budget);
     let (mut head_end, mut used) = (0usize, 0usize);
-    while head_end < lines.len() && used + lines[head_end].len() + 1 <= head_budget {
+    while head_end < lines.len() && used + lines[head_end].len() < head_budget {
         used += lines[head_end].len() + 1;
         head_end += 1;
     }
     head_end = head_end.max(1);
     let (mut tail_start, mut t_used) = (lines.len(), 0usize);
-    while tail_start > head_end && t_used + lines[tail_start - 1].len() + 1 <= tail_budget {
+    while tail_start > head_end && t_used + lines[tail_start - 1].len() < tail_budget {
         t_used += lines[tail_start - 1].len() + 1;
         tail_start -= 1;
     }
@@ -97,9 +97,9 @@ pub fn condense_output(raw: &str, max_chars: usize, full_file_lines: Option<&[&s
     let rx = outline_rx();
     let src = full_file_lines.unwrap_or(&lines);
     let mut syms = Vec::new();
-    for idx in head_end..tail_start.min(src.len()) {
-        if rx.is_match(src[idx]) && syms.len() < 12 {
-            let s: String = src[idx].trim().chars().take(90).collect();
+    for (idx, line) in src.iter().enumerate().take(tail_start).skip(head_end) {
+        if rx.is_match(line) && syms.len() < 12 {
+            let s: String = line.trim().chars().take(90).collect();
             syms.push(format!("  L{}: {s}", idx + 1));
         }
     }
@@ -148,7 +148,7 @@ pub fn select_json_path(raw: &str, dotted: &str) -> Result<String, String> {
     }
 }
 
-pub fn check_cli_privacy<'a>(raw_path: &'a str) -> Result<&'a str, String> {
+pub fn check_cli_privacy(raw_path: &str) -> Result<&str, String> {
     if privacy::is_privacy_sensitive(raw_path) && !privacy::has_approval_prefix(raw_path) {
         return Err(format!("Blocked sensitive file '{raw_path}'. Ask the user for permission first, then re-run with APPROVED:{raw_path}"));
     }

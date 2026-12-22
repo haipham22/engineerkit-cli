@@ -6,9 +6,9 @@
 
 Fast, zero-daemon native Rust CLI for token-efficient file CRUD and 1-spawn lifecycle hooks in AI coding agents (**Claude Code** & **Google Antigravity**).
 
-- **Sub-millisecond file CRUD** (`0.6 ms` p50 internal `exec_ms`, `50.9 ms` end-to-end) with inline-safe UTF-8 byte tee condensing (`5,500–7,600` bytes), recursive/sorted `ek ls -R --sort`, atomic in-place `ek sort -w`, symbol outline, `:start-end` / `:-N` tail slices, archive reading (`.zip`/`.whl`/`.jar`), atomic syntax validation, pure ASCII 1-line receipts by default, opt-in ANSI/RGB mini-diffs (`--diff`, `--color`), and **zero-model-token inline user diffs** via side-channel hooks.
-- **1-spawn unified lifecycle hooks** (`ek hooks session-start | pre-invocation | user-prompt | pre-tool | post-tool | post-invocation`) covering privacy guards, scout context guards, write-integrity checks, file-tool routing, and zero-token user diff flushing in `3.5–11 ms`.
-- **Zero-bloat & privacy-first**: 9 pure-Rust crates (`regex` + `serde_json`), static musl Linux / native macOS / native Windows binaries, and **default-off** telemetry (`SENTRY_DSN` is opt-in only).
+- **Sub-millisecond file CRUD** (`0.6 ms` p50 internal `exec_ms`, `50.9 ms` end-to-end) with inline-safe UTF-8 byte tee condensing (`5,500–7,600` bytes), recursive/sorted `ek ls -R --sort`, atomic in-place `ek sort -w`, symbol outline, **symbol-aware navigation** (`ek grep --scope`, `ek read --def` via embedded tree-sitter), `:start-end` / `:-N` tail slices, archive reading (`.zip`/`.whl`/`.jar`), atomic syntax validation, pure ASCII 1-line receipts by default, opt-in ANSI/RGB mini-diffs (`--diff`, `--color`), and **zero-model-token inline user diffs** via side-channel hooks.
+- **1-spawn unified lifecycle hooks** (`ek hooks session-start | pre-invocation | user-prompt | pre-tool | post-tool | post-invocation`) covering privacy guards, scout context guards, write-integrity checks, file-tool routing, native `Grep` enclosing-definition annotation, and zero-token user diff flushing in `3.5–11 ms`.
+- **Small & privacy-first**: `regex` + `serde_json` + embedded tree-sitter grammars for 7 languages (~8 MB binary, no runtime downloads), static musl Linux / native macOS / native Windows binaries, and **default-off** telemetry (`SENTRY_DSN` is opt-in only).
 
 ## Benchmarks
 
@@ -37,7 +37,7 @@ Measured across **4,800+ live agent tool calls** (last 7 days) in production ses
 | `ek patch-json` | `0.43 ms` | `0.92 ms` | Dotted-key JSON mutation + key diff preview |
 | `ek write` | `0.44 ms` | `0.82 ms` | Auto-mkdir + overwrite delta receipt |
 | `ek edit` | `0.51 ms` | `18.7 ms` | Exact-match hunk replacement + red/green mini-diff |
-| `ek patch` | `0.63 ms` | `16.4 ms` | Anchor block patch + atomic syntax rollback (`<0.8ms` non-Python; `~16ms` when invoking `python3 ast`) |
+| `ek patch` | `0.63 ms` | `16.4 ms` | Anchor block patch + atomic syntax rollback (`.py` parsed in-process by tree-sitter; `python3 ast` runs only to confirm a suspected error — p95 measured before this change) |
 | `ek read` (batch multi-file) | `0.85 ms` | `2.06 ms` | Multi-file batched read in 1 turn |
 | `ek grep` | `2.92 ms` | `66.3 ms` | Workspace regex/literal search with glob & context lines |
 
@@ -75,8 +75,8 @@ cargo install --git https://github.com/haipham22/engineerkit-cli
 
 ```sh
 ek ls [dir] [-R] [--sort name|lines|size|mtime] [-r] [-g '<regex>'] [-s 1 -e 50]
-ek grep '<pattern>' [dir_or_files...] [-g '*.rs'] [-C 2] [-l] [-F] [-i]
-ek read <file[:start-end|:-N|:N-]...> [--outline] [-t|--tail N] [-g '<pat>' -C 2] [--json-path a.b] [--entry inner/path]
+ek grep '<pattern>' [dir_or_files...] [-g '*.rs'] [-C 2] [-l] [-F] [-i] [--scope]  # --scope: enclosing def per match (py, js, ts, tsx, go, rs, java)
+ek read <file[:start-end|:-N|:N-]...> [--outline] [-t|--tail N] [-g '<pat>' -C 2] [--json-path a.b] [--entry inner/path] [--def Name|Outer/name|name@line]
 ek sort [file...] [-u] [-n] [-h] [-r] [-i] [-k <col>] [-t <sep>] [-w|--write] [-s 1 -e 50]
 ek write <file> [--text '...']            # or pass content via stdin / heredoc
 ek edit <file> --old '...' --new '...' [--old '...' --new '...']
@@ -87,6 +87,35 @@ ek patch-json <file.json> --set 'scripts.test="pytest"' --del 'old.key'
 ek replace '<old>' '<new>' [dir] [-g '*.ts'] [-E] [--dry-run]
 ek rm [-f] [-r] <file_or_dir...>
 ```
+
+## Symbol-Aware Navigation
+
+Agents that grep see only `file:line`, then read ~100 lines around each hit to find the enclosing function. `ek` parses the file with tree-sitter and names the definition instead.
+
+Supported: `.py` `.pyi` `.js` `.jsx` `.mjs` `.cjs` `.ts` `.mts` `.cts` `.tsx` `.go` `.rs` `.java` (other files keep plain output).
+
+```sh
+$ ek grep 'return' src/pets.py --scope
+pets.py:3:         return find(id)
+pets.py:6:         return by_name(name)
+  ↳ pets.py:2-3 PetApi/get_pet ← 3
+  ↳ pets.py:5-6 PetApi/get_pet ← 6
+```
+
+- Each `↳` line is `file:start-end Outer/name ← matched lines`. Scopes are keyed by **start line**, so overloads and redefinitions with the same name stay separate.
+- Matches outside any definition get no `↳` line; `-l` (files only) ignores `--scope`.
+
+```sh
+$ ek read src/pets.py --def get_pet
+error: src/pets.py: 'get_pet' matches 2 definitions — pick one with @line:
+  PetApi/get_pet@2 (2-3)
+  PetApi/get_pet@5 (5-6)
+$ ek read src/pets.py --def PetApi/get_pet@5    # reads exactly lines 5-6
+```
+
+- `--def` takes `name`, `Outer/name`, or either with `@line`; ambiguity exits `1` with the candidates instead of guessing.
+- The `post-tool` hook applies the same annotation to Claude Code's native `Grep` (`output_mode: content`) via `additionalContext`. Disable it with `.ek.json` `{"hooks": {"grep-scope": false}}`.
+- Known limit: Python decorator lines are not included in a definition's range.
 
 ## Lifecycle Hooks
 

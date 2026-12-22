@@ -1,0 +1,35 @@
+name: Spike tree-sitter (5 release triples)
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+on:
+  push:
+    branches: ["spike/tree-sitter"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-latest, triple: x86_64-unknown-linux-musl, musl: true }
+          - { runner: ubuntu-24.04-arm, triple: aarch64-unknown-linux-musl, musl: true }
+          - { runner: macos-latest, triple: aarch64-apple-darwin, musl: false }
+          - { runner: macos-latest, triple: x86_64-apple-darwin, musl: false }
+          - { runner: windows-latest, triple: x86_64-pc-windows-msvc, musl: false }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.triple }}
+      - name: Install musl tools (Linux)
+        if: matrix.musl
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.triple }}
+      - name: Run tree-sitter unit tests
+        # x86_64-apple-darwin runs under Rosetta on the arm64 runner.
+        run: cargo test --locked --target ${{ matrix.triple }} symbol_scope

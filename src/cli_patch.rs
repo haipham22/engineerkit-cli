@@ -1,6 +1,7 @@
 use crate::cli_diff::{claude_header, claude_stat, DOT_GREEN};
 use crate::cli_output::{check_cli_privacy, record_cli_metric};
 use crate::cli_style::{consume_display_flag, paint, DIM};
+use crate::symbol_scope::has_syntax_error;
 use crate::user_diff;
 use serde_json::Value;
 use std::fmt::Display;
@@ -40,7 +41,11 @@ pub fn validate_syntax(path: &str, content: &str) -> Result<&'static str, String
     let ext = Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "json" => serde_json::from_str::<Value>(content).map(|_| "json").map_err(|e| format!("JSON syntax error: {e}")),
-        "py" => validate_python(content).unwrap_or(Ok("ok")),
+        "py" | "pyi" => match has_syntax_error(path, content) {
+            Some(false) => Ok("py-ts"),
+            // tree-sitter can lag new Python syntax, so python3 stays the authority on a suspected error
+            _ => validate_python(content).unwrap_or(Ok("ok")),
+        },
         _ => Ok("ok"),
     }
 }
