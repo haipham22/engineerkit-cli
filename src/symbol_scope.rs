@@ -114,7 +114,6 @@ pub fn find_defs(name: &str, src: &str, query: &str) -> Option<Vec<Scope>> {
         .collect())
 }
 
-#[allow(dead_code)] // pending: replaces the python3 AST subprocess in `ek patch`
 /// True when tree-sitter recovered from at least one syntax error; `None` when the language is unsupported.
 pub fn has_syntax_error(name: &str, src: &str) -> Option<bool> {
     let lang = lang_for(name)?;

@@ -16,9 +16,10 @@ fn validate_syntax_by_extension() {
     assert!(validate_syntax("A.JSON", "{bad").unwrap_err().starts_with("JSON syntax error: "));
     assert_eq!(validate_syntax("a.txt", "{bad"), Ok("ok"));
     assert_eq!(validate_syntax("noext", ""), Ok("ok"));
-    // python3 is optional: when present, it must accept valid code and reject invalid code
-    match validate_syntax("a.py", "x = 1\n") {
-        Ok("py-ast") => assert!(validate_syntax("a.py", "def (:\n").unwrap_err().starts_with("Python syntax error: ")),
+    assert_eq!(validate_syntax("a.py", "x = 1\n"), Ok("py-ts"), "clean parse skips the python3 subprocess");
+    // a suspected error defers to python3, which is optional: reject when present, skip when absent
+    match validate_syntax("a.py", "def (:\n") {
+        Err(e) => assert!(e.starts_with("Python syntax error: ")),
         other => assert_eq!(other, Ok("ok"), "python3 unavailable -> skipped"),
     }
 }
