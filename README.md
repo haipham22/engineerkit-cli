@@ -56,7 +56,7 @@ Replacing 4–10 per-event Python hook subprocesses with a single compiled `ek h
 ### With `mise`
 
 ```sh
-mise use -g "ubi:haipham22/engineerkit-cli[exe=ek]"
+mise use -g "github:haipham22/engineerkit-cli"
 ```
 
 ### With install script (Linux & macOS)
