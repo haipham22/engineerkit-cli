@@ -146,9 +146,6 @@ fn build_session_section(cwd: &Path) -> Vec<String> {
 pub fn build_reminder_context(cwd: &Path, plugin_root: &Path, runtime: Runtime, cfg: &Value) -> String {
     let dev_rules = resolve_rules_path("development-rules.md", cwd, plugin_root, runtime);
     let skills_venv = resolve_skills_venv(cwd);
-    let docs_rel = cfg.get("paths").and_then(|p| p.get("docs")).and_then(Value::as_str)
-        .map(|s| s.trim().trim_end_matches(['/', '\\'])).filter(|s| !s.is_empty()).unwrap_or("docs");
-    let docs_abs = cwd.join(docs_rel).to_string_lossy().into_owned();
     let mut lines = Vec::new();
     let loc = cfg.get("locale");
     let thinking = loc.and_then(|l| l.get("thinkingLanguage")).and_then(Value::as_str).filter(|s| !s.is_empty());
@@ -162,8 +159,6 @@ pub fn build_reminder_context(cwd: &Path, plugin_root: &Path, runtime: Runtime, 
     lines.extend(build_session_section(cwd));
     lines.push("## Rules".into());
     if let Some(dr) = dev_rules { lines.push(format!("- Read and follow development rules: \"{dr}\"")); }
-    lines.push(format!("- Markdown files are organized in: Docs -> \"{docs_abs}\" directory"));
-    lines.push(format!("- **IMPORTANT:** DO NOT create markdown files outside of \"{docs_abs}\" UNLESS the user explicitly requests it."));
     if let Some(sv) = skills_venv { lines.push(format!("- Python scripts in skills/: Use `{sv}`")); }
     lines.extend([
         "- When skills' scripts are failed to execute, always fix them and run again, repeat until success.".into(),

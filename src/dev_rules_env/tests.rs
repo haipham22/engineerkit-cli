@@ -163,10 +163,10 @@ fn session_section_reports_env_and_cwd() {
 fn reminder_context_minimal_config() {
     let (_g, _td, cwd, _home) = setup("ctx-min");
     let out = build_reminder_context(&cwd, &cwd, Runtime::Claude, &json!({}));
-    let docs = cwd.join("docs").to_string_lossy().into_owned();
     assert!(!out.contains("## Language"));
     assert!(out.contains("## Session\n"));
-    assert!(out.contains(&format!("- Markdown files are organized in: Docs -> \"{docs}\" directory")));
+    assert!(!out.contains("Markdown files are organized in"));
+    assert!(!out.contains("DO NOT create markdown files"));
     assert!(!out.contains("Read and follow development rules"));
     assert!(!out.contains("Python scripts in skills/"));
     assert!(out.contains("## **[IMPORTANT] Consider Modularization:**"));
@@ -174,18 +174,16 @@ fn reminder_context_minimal_config() {
 }
 
 #[test]
-fn reminder_context_language_and_docs_overrides() {
+fn reminder_context_language_overrides() {
     let (_g, _td, cwd, _home) = setup("ctx-lang");
-    let cfg = json!({"paths": {"docs": "  documentation/ "}, "locale": {"thinkingLanguage": "English", "responseLanguage": "Vietnamese"}});
+    let cfg = json!({"locale": {"thinkingLanguage": "English", "responseLanguage": "Vietnamese"}});
     let out = build_reminder_context(&cwd, &cwd, Runtime::Claude, &cfg);
     assert!(out.starts_with("## Language\n- Thinking: Use English for reasoning (logic, precision).\n- Response: Respond in Vietnamese (natural, fluent).\n\n## Session"));
-    assert!(out.contains(&format!("\"{}\"", cwd.join("documentation").to_string_lossy())));
 
-    let cfg = json!({"paths": {"docs": "/"}, "locale": {"thinkingLanguage": "", "responseLanguage": "French"}});
+    let cfg = json!({"locale": {"thinkingLanguage": "", "responseLanguage": "French"}});
     let out = build_reminder_context(&cwd, &cwd, Runtime::Claude, &cfg);
     assert!(out.starts_with("## Language\n- Response: Respond in French"));
     assert!(!out.contains("- Thinking:"));
-    assert!(out.contains(&format!("\"{}\"", cwd.join("docs").to_string_lossy())), "empty docs path falls back to docs");
 
     let cfg = json!({"locale": {"thinkingLanguage": "German"}});
     let out = build_reminder_context(&cwd, &cwd, Runtime::Claude, &cfg);

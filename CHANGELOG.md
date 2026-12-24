@@ -1,3 +1,9 @@
+## [0.1.16] (2026-12-23)
+
+### 🐛 Bug Fixes
+
+* **hooks (`user-prompt` / `pre-invocation`):** drop the per-prompt "Markdown files are organized in docs/" rules and the `paths.docs` config key that fed them, matching the Python `dev_rules_reminder.py`
+
 ## [0.1.15] (2026-12-22)
 
 ### 🚀 Features
