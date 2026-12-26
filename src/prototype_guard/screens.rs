@@ -73,15 +73,20 @@ fn require_approval(cfg: &Value) -> bool {
     cfg.get("requireApproval").and_then(Value::as_bool).unwrap_or(true)
 }
 
-/// `Some("missing" | "pending")` while the sheet is absent or still says `Status: PENDING`; a sheet without a Status line counts as approved.
+/// `Some("missing" | "pending")` while the sheet is absent or its first Status line says anything but APPROVED; a sheet without a Status line counts as approved.
 fn unapproved_state(root: &Path) -> Option<&'static str> {
     let Ok(text) = fs::read_to_string(root.join("prototype/APPROVED.md")) else { return Some("missing") };
-    let pending = text.lines().any(|line| {
-        if !line.get(..7).is_some_and(|head| head.eq_ignore_ascii_case("status:")) { return false; }
-        let word: String = line[7..].trim_start().chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-        word.eq_ignore_ascii_case("pending")
-    });
-    if pending { Some("pending") } else { None }
+    let status = text.lines().find_map(status_word)?;
+    if status.eq_ignore_ascii_case("approved") { None } else { Some("pending") }
+}
+
+/// The word after `Status:`, seen through Markdown decoration (`**Status:**`, `- Status:`) so it cannot hide the line.
+fn status_word(line: &str) -> Option<&str> {
+    let decor = |c: char| " \t*_`".contains(c);
+    let rest = line.trim_start_matches(|c: char| " \t>*_`#-".contains(c));
+    if !rest.get(..6)?.eq_ignore_ascii_case("status") { return None; }
+    let value = rest[6..].trim_start_matches(decor).strip_prefix(':')?.trim_start_matches(decor);
+    Some(&value[..value.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(value.len())])
 }
 
 #[cfg(test)]

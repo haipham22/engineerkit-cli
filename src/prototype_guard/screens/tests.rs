@@ -140,6 +140,20 @@ fn new_ui_needs_screen_approval_gate() {
 }
 
 #[test]
+fn only_an_approved_status_passes() {
+    let tmp = TempDir::new("approval-status");
+    for (text, expected) in [
+        ("Status: REJECTED", Some("pending")), ("Status: DRAFT", Some("pending")), ("Status:", Some("pending")),
+        ("Status: NOT APPROVED", Some("pending")), ("Status:\nApproved screens: s1", Some("pending")),
+        ("**Status:** PENDING", Some("pending")), ("- Status: PENDING", Some("pending")), ("## Status: pending", Some("pending")),
+        ("**Status:** APPROVED", None), ("**Status: APPROVED**", None), ("status: approved by owner", None),
+    ] {
+        tmp.write("prototype/APPROVED.md", &format!("# approval\n\n{text}\n"));
+        assert_eq!(unapproved_state(tmp.path()), expected, "{text}");
+    }
+}
+
+#[test]
 fn approval_gate_defaults_on_and_opts_out() {
     let tmp = TempDir::new("approval-default");
     map(&tmp, r#"{"uiDirs": ["src/**"], "galleryScreens": "prototype/gallery/screens"}"#);

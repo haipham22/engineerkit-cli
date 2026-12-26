@@ -1,3 +1,13 @@
+## [0.1.17] (2026-12-27)
+
+### 🚀 Features
+
+* **hooks (`prototype-guard`):** the approval gate reads the `Status:` line of `prototype/APPROVED.md` instead of the file's mere existence, and defaults on when `screens-map.json` declares `uiDirs` (`"requireApproval": false` opts out)
+
+### 🐛 Bug Fixes
+
+* **hooks (`prototype-guard`):** only `Status: APPROVED` passes; any other or empty status blocks, also when written with Markdown decoration (`**Status:** PENDING`). Sheets without a `Status:` line still count as approved
+
 ## [0.1.16] (2026-12-23)
 
 ### 🐛 Bug Fixes
