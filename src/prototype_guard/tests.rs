@@ -225,6 +225,7 @@ fn new_ui_nudge_flows_through_evaluate() {
     let tmp = TempDir::new("nudge");
     tmp.write("prototype/screens-map.json", r#"{"uiDirs": ["src/**"], "galleryScreens": "prototype/gallery/screens"}"#);
     tmp.write("prototype/gallery/screens/s1.html", "<p></p>");
+    tmp.write("prototype/APPROVED.md", "Status: APPROVED\n");
     let ev = write_ev(&tmp, "src/pages/login.tsx", "export {}");
     let nudge = evaluate_prototype_guard(&ev, &json!({})).unwrap().expect("nudge");
     assert!(nudge.contains("prototype/gallery/screens/s1.html"), "{nudge}");

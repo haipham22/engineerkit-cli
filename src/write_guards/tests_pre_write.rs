@@ -121,6 +121,7 @@ fn pre_write_includes_prototype_nudge() {
     let tmp = TempDir::new("pre-nudge");
     tmp.write("prototype/screens-map.json", r#"{"uiDirs": ["src/**"], "galleryScreens": "g"}"#);
     tmp.write("g/s1.html", "");
+    tmp.write("prototype/APPROVED.md", "Status: APPROVED\n");
     let ctxs = evaluate_pre_write(&write_ev(&tmp, "src/home.tsx", "x"), &json!({})).unwrap();
     assert_eq!(ctxs.len(), 2);
     assert!(ctxs[1].starts_with("## Prototype is the spec:"));

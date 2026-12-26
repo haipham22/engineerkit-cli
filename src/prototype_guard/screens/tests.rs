@@ -126,10 +126,28 @@ fn new_ui_needs_screen_approval_gate() {
     tmp.write("prototype/gallery/screens/home.html", "");
     let fp = tmp.abs("src/home.tsx");
     let err = new_ui_needs_screen(tmp.path(), "Write", &fp).unwrap_err();
-    assert!(err.contains("prototype not approved yet"), "{err}");
-    tmp.write("prototype/APPROVED.md", "approved s1 2026-12-18");
+    assert!(err.contains("prototype/APPROVED.md is missing."), "{err}");
+    // a scaffolded PENDING sheet is not a sign-off
+    tmp.write("prototype/APPROVED.md", "# approval\n\nStatus: PENDING\n");
+    let err = new_ui_needs_screen(tmp.path(), "Write", &fp).unwrap_err();
+    assert!(err.contains("prototype/APPROVED.md is pending."), "{err}");
+    tmp.write("prototype/APPROVED.md", "Status: APPROVED\nApproved screens: home\nDate: 2026-12-26\n");
     let nudge = new_ui_needs_screen(tmp.path(), "Write", &fp).unwrap().expect("nudge");
     assert!(nudge.contains("gallery screen prototype/gallery/screens/home.html"), "{nudge}");
+    // legacy sheets were only ever hand-written at sign-off time
+    tmp.write("prototype/APPROVED.md", "approved s1 2026-12-18");
+    assert!(new_ui_needs_screen(tmp.path(), "Write", &fp).unwrap().is_some());
+}
+
+#[test]
+fn approval_gate_defaults_on_and_opts_out() {
+    let tmp = TempDir::new("approval-default");
+    map(&tmp, r#"{"uiDirs": ["src/**"], "galleryScreens": "prototype/gallery/screens"}"#);
+    tmp.write("prototype/gallery/screens/home.html", "");
+    let fp = tmp.abs("src/home.tsx");
+    assert!(new_ui_needs_screen(tmp.path(), "Write", &fp).unwrap_err().contains("prototype not approved yet"));
+    map(&tmp, r#"{"uiDirs": ["src/**"], "galleryScreens": "prototype/gallery/screens", "requireApproval": false}"#);
+    assert!(new_ui_needs_screen(tmp.path(), "Write", &fp).unwrap().is_some());
 }
 
 #[test]

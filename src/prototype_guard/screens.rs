@@ -58,12 +58,30 @@ pub(super) fn new_ui_needs_screen(root: &Path, tool_name: &str, file_path: &str)
     let Some(m) = find_screen(&g_dirs, stem, root) else {
         return Err(missing_screen_error(&rel, stem, &g_dirs, root));
     };
-    if cfg.get("requireApproval").and_then(Value::as_bool) == Some(true) && !root.join("prototype/APPROVED.md").is_file() {
-        return Err(format!(
-            "prototype guard: blocked - prototype not approved yet\n  a gallery screen exists for {rel}, but prototype/APPROVED.md is missing.\n  present the gallery to the user and ask them to approve the direction\n  (user-owned decision: ask, don't decide), record the approval in\n  prototype/APPROVED.md (screen ids + date), then write UI code\n"
-        ));
+    if require_approval(&cfg) {
+        if let Some(state) = unapproved_state(root) {
+            return Err(format!(
+                "prototype guard: blocked - prototype not approved yet\n  a gallery screen exists for {rel}, but prototype/APPROVED.md is {state}.\n  present the gallery to the user and ask them to approve the direction\n  (user-owned decision: ask, don't decide); the sheet is scaffolded\n  with Status: PENDING — flip it to Status: APPROVED (screen ids + date)\n  only after the user signs off, then write UI code\n"
+            ));
+        }
     }
     Ok(Some(nudge_message(&m)))
+}
+
+/// Declaring `uiDirs` arms the approval gate; an explicit `requireApproval: false` opts out.
+fn require_approval(cfg: &Value) -> bool {
+    cfg.get("requireApproval").and_then(Value::as_bool).unwrap_or(true)
+}
+
+/// `Some("missing" | "pending")` while the sheet is absent or still says `Status: PENDING`; a sheet without a Status line counts as approved.
+fn unapproved_state(root: &Path) -> Option<&'static str> {
+    let Ok(text) = fs::read_to_string(root.join("prototype/APPROVED.md")) else { return Some("missing") };
+    let pending = text.lines().any(|line| {
+        if !line.get(..7).is_some_and(|head| head.eq_ignore_ascii_case("status:")) { return false; }
+        let word: String = line[7..].trim_start().chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        word.eq_ignore_ascii_case("pending")
+    });
+    if pending { Some("pending") } else { None }
 }
 
 #[cfg(test)]
