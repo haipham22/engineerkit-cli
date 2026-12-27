@@ -1,3 +1,9 @@
+## [0.1.19] (2026-12-27)
+
+### 🚀 Features
+
+* **cli (`ek grep -m N` / `--max-count N`):** show only the first `N` matches with their context, counted over all files (GNU `grep -m` counts per file); with `-l` it limits files. The header still reports the full count and says when matches are left out, so there is no need to pipe into `head`
+
 ## [0.1.18] (2026-12-27)
 
 ### ⚠ BREAKING CHANGES

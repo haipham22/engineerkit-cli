@@ -17,3 +17,39 @@ fn scopes_ignore_unsupported_languages() {
     render_scopes("api.txt", SRC, "api.txt", &[2], &mut out);
     assert!(out.is_empty());
 }
+
+fn scan(args: &[&str]) -> Result<ScanTally, i32> {
+    set_color_override(false);
+    let dir = std::env::temp_dir().join(format!("ek-grep-max-{}-{:?}", std::process::id(), std::thread::current().id()));
+    fs::create_dir_all(&dir).unwrap();
+    for name in ["a.txt", "b.txt"] { fs::write(dir.join(name), "hit 1\nctx\nhit 2\n").unwrap(); }
+    let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+    let result = parse_grep_args(&args).map(|o| {
+        let (rx, mut t) = (Regex::new("hit").unwrap(), ScanTally::default());
+        for name in ["a.txt", "b.txt"] { scan_file(&dir.join(name), &dir, &rx, &o, &mut t); }
+        t
+    });
+    fs::remove_dir_all(&dir).unwrap();
+    result
+}
+
+#[test]
+fn max_count_limits_matches_across_files_but_counts_all() {
+    let t = scan(&["hit", "-m", "3"]).unwrap();
+    assert_eq!(t.out_lines, vec!["a.txt:1: hit 1", "a.txt:3: hit 2", "b.txt:1: hit 1"]);
+    assert_eq!((t.shown, t.match_count, t.file_hits), (3, 4, 2));
+}
+
+#[test]
+fn max_count_keeps_context_of_the_last_match() {
+    let t = scan(&["hit", "-m", "1", "-C", "1"]).unwrap();
+    assert_eq!(t.out_lines, vec!["a.txt:1: hit 1", "a.txt:2: ctx"]);
+}
+
+#[test]
+fn max_count_limits_files_with_l_and_rejects_bad_values() {
+    let t = scan(&["hit", "-l", "--max-count", "1"]).unwrap();
+    assert_eq!((t.out_lines, t.match_count), (vec!["a.txt".to_string()], 2));
+    assert_eq!(scan(&["hit", "-m", "0"]).err(), Some(2));
+    assert_eq!(scan(&["hit", "-m", "src"]).err(), Some(2));
+}

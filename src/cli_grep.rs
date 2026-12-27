@@ -11,7 +11,7 @@ use std::time::Instant;
 
 const MAX_SCAN_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
-struct GrepOpts { pat: Option<String>, scope_dir: String, glob_pat: Option<String>, ctx: usize, files_only: bool, fixed: bool, icase: bool, scope: bool, max_c: usize }
+struct GrepOpts { pat: Option<String>, scope_dir: String, glob_pat: Option<String>, ctx: usize, files_only: bool, fixed: bool, icase: bool, scope: bool, max_c: usize, max_count: usize }
 
 fn is_scannable_file(p: &Path, name: &str) -> bool {
     p.is_file() && !has_binary_ext(name) && !privacy::is_privacy_sensitive(name)
@@ -46,13 +46,17 @@ fn apply_grep_arg(args: &[String], i: usize, o: &mut GrepOpts) -> Result<usize, 
         ("-e" | "--pattern", Some(v)) => o.pat = Some(v.clone()),
         ("-g" | "--glob", Some(v)) => o.glob_pat = Some(v.clone()),
         ("-C" | "--context", Some(v)) => o.ctx = v.parse().unwrap_or(0).min(8),
+        ("-m" | "--max-count", Some(v)) => match v.parse() {
+            Ok(n) if n > 0 => o.max_count = n,
+            _ => { eprintln!("error: -m needs a positive number, got '{v}'"); return Err(2); }
+        },
         ("--max" | "--max-chars", Some(v)) => o.max_c = v.parse().unwrap_or(TARGETED_MAX_OUT),
         ("-l" | "--files-only" | "--files-with-matches", _) => { o.files_only = true; return Ok(1); }
         ("-F" | "--fixed" | "--fixed-strings", _) => { o.fixed = true; return Ok(1); }
         ("-i" | "--ignore-case", _) => { o.icase = true; return Ok(1); }
         ("--scope", _) => { o.scope = true; return Ok(1); }
         (tok, _) if consume_display_flag(tok) => return Ok(1),
-        ("-h" | "--help", _) => { println!("Usage: ek grep <pattern> [dir_or_file] [-g <glob>] [-C <ctx>] [-l] [-F] [-i] [--scope]"); return Err(0); }
+        ("-h" | "--help", _) => { println!("Usage: ek grep <pattern> [dir_or_file] [-g <glob>] [-C <ctx>] [-m <max matches, all files>] [-l] [-F] [-i] [--scope]"); return Err(0); }
         (tok, _) if !tok.starts_with('-') => {
             if o.pat.is_none() { o.pat = Some(tok.to_string()); } else { o.scope_dir = tok.to_string(); }
             return Ok(1);
@@ -63,7 +67,7 @@ fn apply_grep_arg(args: &[String], i: usize, o: &mut GrepOpts) -> Result<usize, 
 }
 
 fn parse_grep_args(args: &[String]) -> Result<GrepOpts, i32> {
-    let mut o = GrepOpts { pat: None, scope_dir: ".".to_string(), glob_pat: None, ctx: 0, files_only: false, fixed: false, icase: false, scope: false, max_c: TARGETED_MAX_OUT };
+    let mut o = GrepOpts { pat: None, scope_dir: ".".to_string(), glob_pat: None, ctx: 0, files_only: false, fixed: false, icase: false, scope: false, max_c: TARGETED_MAX_OUT, max_count: usize::MAX };
     let mut i = 0usize;
     while i < args.len() { i += apply_grep_arg(args, i, &mut o)?; }
     Ok(o)
@@ -77,12 +81,13 @@ fn display_rel(fp: &Path, base_path: &Path) -> String {
     }
 }
 
-/// Marks lines to keep (match + context) and returns 0-based match indexes; stops at the first match when `files_only`.
-fn mark_matches(lines: &[&str], rx: &Regex, ctx: usize, files_only: bool) -> (Vec<bool>, Vec<usize>) {
+/// Marks lines to keep (the first `limit` matches + context) and returns every 0-based match index; stops at the first match when `files_only`.
+fn mark_matches(lines: &[&str], rx: &Regex, ctx: usize, files_only: bool, limit: usize) -> (Vec<bool>, Vec<usize>) {
     let (mut keep, mut hits) = (vec![false; lines.len()], Vec::new());
     for idx in lines.iter().enumerate().filter(|(_, l)| rx.is_match(l)).map(|(idx, _)| idx) {
         hits.push(idx);
         if files_only { break; }
+        if hits.len() > limit { continue; }
         for flag in &mut keep[idx.saturating_sub(ctx)..(idx + ctx + 1).min(lines.len())] { *flag = true; }
     }
     (keep, hits)
@@ -111,7 +116,7 @@ fn render_hits(lines: &[&str], keep: &[bool], rel: &str, rx: &Regex, out_lines: 
 }
 
 #[derive(Default)]
-struct ScanTally { match_count: usize, file_hits: usize, raw_scanned: usize, out_lines: Vec<String> }
+struct ScanTally { match_count: usize, shown: usize, file_hits: usize, raw_scanned: usize, out_lines: Vec<String> }
 
 fn scan_file(fp: &Path, base_path: &Path, rx: &Regex, o: &GrepOpts, t: &mut ScanTally) {
     let Ok(bytes) = fs::read(fp) else { return };
@@ -120,15 +125,19 @@ fn scan_file(fp: &Path, base_path: &Path, rx: &Regex, o: &GrepOpts, t: &mut Scan
     t.raw_scanned += text.len();
     let rel = display_rel(fp, base_path);
     let lines: Vec<&str> = text.lines().collect();
-    let (keep, hits) = mark_matches(&lines, rx, o.ctx, o.files_only);
+    let room = o.max_count - t.shown;
+    let (keep, hits) = mark_matches(&lines, rx, o.ctx, o.files_only, room);
     if hits.is_empty() { return; }
     t.file_hits += 1;
     t.match_count += hits.len();
+    let shown = &hits[..hits.len().min(room)];
+    if shown.is_empty() { return; }
+    t.shown += shown.len();
     if o.files_only { t.out_lines.push(paint(CYAN, &rel)); return; }
     render_hits(&lines, &keep, &rel, rx, &mut t.out_lines);
     if o.scope {
         let name = fp.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        render_scopes(name, &text, &rel, &hits, &mut t.out_lines);
+        render_scopes(name, &text, &rel, shown, &mut t.out_lines);
     }
 }
 
@@ -151,7 +160,8 @@ pub fn run_cli_grep(args: &[String]) -> i32 {
     let body = if t.match_count == 0 {
         format!("{hdr} 0 match(es) under {p_disp}\n{}", paint(DIM, "(no matches)"))
     } else {
-        format!("{hdr} {} match(es) in {} file(s) under {p_disp}\n{}", paint(GREEN, &t.match_count.to_string()), t.file_hits, t.out_lines.join("\n"))
+        let cut = if t.shown < t.match_count { format!(" (showing first {}, raise -m for more)", t.shown) } else { String::new() };
+        format!("{hdr} {} match(es) in {} file(s) under {p_disp}{cut}\n{}", paint(GREEN, &t.match_count.to_string()), t.file_hits, t.out_lines.join("\n"))
     };
     let out = condense_output(&body, o.max_c, None);
     record_cli_metric("grep_files", t.raw_scanned, out.len(), t0.elapsed().as_secs_f64() * 1000.0, false, None);
