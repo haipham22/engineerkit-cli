@@ -1,11 +1,11 @@
 [package]
 name = "engineerkit-cli"
-version = "0.1.17"
+version = "0.1.18"
 edition = "2021"
-description = "Fast native Rust file CRUD & lifecycle hooks CLI for AI coding agents (Claude Code, Antigravity)"
+description = "Fast native Rust file CLI for AI coding agents: token-efficient read, search and edit"
 license = "MIT"
 repository = "https://github.com/haipham22/engineerkit-cli"
-keywords = ["cli", "ai-agents", "claude-code", "hooks", "developer-tools"]
+keywords = ["cli", "ai-agents", "claude-code", "tree-sitter", "developer-tools"]
 categories = ["command-line-utilities", "development-tools"]
 
 [[bin]]

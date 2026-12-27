@@ -1,15 +1,7 @@
 use super::*;
 use crate::cli_style::set_diff_override;
 use crate::cli_style::tests_support::TestEnv;
-use std::path::Path;
-
-fn ev(runtime: Runtime, session: &str, cwd: &Path) -> NormalizedEvent {
-    NormalizedEvent {
-        runtime, hook_event: "Stop".into(), session_id: session.into(), transcript_path: String::new(), cwd: cwd.to_path_buf(),
-        plugin_root: PathBuf::new(), artifact_dir: String::new(), invocation_num: None, tool_name: String::new(),
-        tool_input: Value::Null, raw_args: Value::Null,
-    }
-}
+use serde_json::Value;
 
 #[test]
 fn env_truthy_values() {
@@ -94,7 +86,7 @@ fn record_functions_noop_without_session() {
 }
 
 #[test]
-fn record_and_flush_roundtrip_plain() {
+fn record_functions_queue_one_row_per_change() {
     let mut t = TestEnv::new("ud-flush");
     t.set("CLAUDE_SESSION_ID", "flush-sess");
     record_edit_diff("Update", "f.rs", "Added 1 line", "a\n", "a\nb\n");
@@ -105,69 +97,8 @@ fn record_and_flush_roundtrip_plain() {
     assert_eq!(rows.len(), 3, "unchanged edit is not queued");
     assert_eq!(rows[0]["verb"], "Update");
     assert_eq!(rows[2]["body"], "");
-    let e = ev(Runtime::Claude, "flush-sess", t.root());
-    let cfg = json!({});
-    let out = flush_user_diffs(&e, &cfg).expect("entries");
-    assert_eq!(out, "Update(f.rs): Added 1 line\n@@ -1,1 +1,2 @@\n a\n+b\n\nWrite(n.rs): Wrote 1 line\n+hello\n\nDelete(d.rs): Removed");
-    assert_eq!(flush_user_diffs(&e, &cfg), None, "queue consumed");
-    assert_eq!(t.queue(), "");
-}
-
-#[test]
-fn flush_respects_disable_switches_and_markdown() {
-    let mut t = TestEnv::new("ud-flush2");
-    t.set("CLAUDE_SESSION_ID", "md-sess");
-    record_new_file_diff("n.md", "Wrote", "```code```");
-    let e = ev(Runtime::Antigravity, "md-sess", t.root());
-    assert_eq!(flush_user_diffs(&e, &json!({"hooks": {"user-diff": false}})), None);
-    t.set("EK_NO_USER_DIFF", "true");
-    assert_eq!(flush_user_diffs(&e, &json!({})), None);
-    t.remove("EK_NO_USER_DIFF");
-    assert_eq!(flush_user_diffs(&e, &json!({})).unwrap(), "**Write** `n.md` (Wrote)\n````diff\n+```code```\n````");
-}
-
-#[test]
-fn flush_caps_files_and_reports_remainder() {
-    let mut t = TestEnv::new("ud-flush3");
-    t.set("CLAUDE_SESSION_ID", "cap-sess");
-    for i in 0..8 { record_delete_diff(&format!("f{i}"), "gone", None); }
-    let out = flush_user_diffs(&ev(Runtime::Claude, "cap-sess", t.root()), &json!({})).unwrap();
-    assert_eq!(out.matches("Delete(").count(), MAX_FILES_PER_FLUSH);
-    assert!(out.ends_with("... (+2 more file changes)"));
-    for i in 0..7 { record_delete_diff(&format!("g{i}"), "gone", None); }
-    let out = flush_user_diffs(&ev(Runtime::Claude, "cap-sess", t.root()), &json!({})).unwrap();
-    assert!(out.ends_with("... (+1 more file change)"));
-}
-
-#[test]
-fn pop_queue_filters_stale_and_bad_rows() {
-    let t = TestEnv::new("ud-ttl");
-    assert!(pop_queue_file("").is_empty());
-    assert!(pop_queue_file("absent").is_empty());
-    let now = audit::now_sec_ms();
-    let body = format!("{}\n{}\nnot json\n{}\n", json!({"ts": now, "verb": "A"}), json!({"ts": now - ENTRY_TTL_SECS - 10.0, "verb": "Old"}), json!({"verb": "NoTs"}));
-    fs::write(t.path("queue").join("ek-udiff-ttl.jsonl"), body).unwrap();
-    let rows = pop_queue_file("ttl");
-    let verbs: Vec<&str> = rows.iter().map(|r| r["verb"].as_str().unwrap()).collect();
-    assert_eq!(verbs, vec!["A", "NoTs"]);
-    assert!(!t.path("queue").join("ek-udiff-ttl.jsonl").exists());
-}
-
-#[test]
-fn pop_session_entries_falls_back_to_cwd_key_for_claude() {
-    let mut t = TestEnv::new("ud-cwd");
-    t.set("CLAUDECODE", "1");
-    let root = t.root().to_path_buf();
-    t.chdir(&root);
-    record_delete_diff("x", "gone", None);
-    let agy = pop_session_entries(&ev(Runtime::Antigravity, "", &root));
-    assert!(agy.is_empty(), "antigravity never uses the cwd fallback");
-    let rows = pop_session_entries(&ev(Runtime::Claude, "unknown-session", &root));
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["path"], "x");
-}
-
-#[test]
-fn user_markdown_step_shape() {
-    assert_eq!(user_markdown_step("**hi**"), json!({"systemMessage": {"systemMessage": "", "metadata": {"user_markdown": "**hi**"}}}));
+    assert_eq!(rows[0]["summary"], "Added 1 line");
+    assert_eq!(rows[0]["body"], "@@ -1,1 +1,2 @@\n a\n+b");
+    assert_eq!(rows[1], json!({"ts": rows[1]["ts"], "verb": "Write", "path": "n.rs", "summary": "Wrote 1 line", "body": "+hello"}));
+    assert!(rows[1]["ts"].as_f64().is_some_and(|ts| ts > 0.0));
 }

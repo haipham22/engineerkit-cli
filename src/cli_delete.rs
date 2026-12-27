@@ -139,33 +139,5 @@ pub fn run_cli_rm(args: &[String]) -> i32 {
     run().map_or_else(|code| code, |()| 0)
 }
 
-/// Ok(true): consumed as a flag; Ok(false): a path; Err(()): unsupported flag.
-fn take_shell_rm_flag(t: &str, o: &mut RmOpts, end_flags: &mut bool) -> Result<bool, ()> {
-    match t {
-        "--" => *end_flags = true,
-        "--force" => o.force = true,
-        _ if is_short_combo(t) => apply_short_combo(o, &t[1..]),
-        "--recursive" => o.recursive = true,
-        _ if t.starts_with('-') => return Err(()),
-        _ => return Ok(false),
-    }
-    Ok(true)
-}
-
-pub fn parse_shell_rm_redirect(toks: &[String], cwd: &Path, roots: &[std::path::PathBuf]) -> Option<(String, Vec<String>)> {
-    if toks.len() < 2 { return None; }
-    let (mut o, mut end_f, mut rpaths) = (RmOpts::default(), false, Vec::new());
-    for t in &toks[1..] {
-        if end_f || !take_shell_rm_flag(t, &mut o, &mut end_f).ok()? {
-            rpaths.push(crate::fs_paths::resolve_in_roots(t, cwd, roots)?);
-        }
-    }
-    if rpaths.is_empty() { return None; }
-    let flags = match (o.force, o.recursive) { (true, true) => " -rf", (true, false) => " -f", (false, true) => " -r", (false, false) => "" };
-    let mut ek_cmd = format!("ek rm{flags}");
-    for p in &rpaths { ek_cmd.push_str(&format!(" {}", crate::fs_paths::cli_display_path(p, cwd))); }
-    Some((format!("File CLI Routing: avoid raw shell rm on workspace files — run `{ek_cmd}`."), rpaths))
-}
-
 #[cfg(test)]
 mod tests;

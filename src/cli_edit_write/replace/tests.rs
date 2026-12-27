@@ -39,7 +39,7 @@ fn collect_targets_filters() {
     let mut names: Vec<String> = all.iter().map(|p| p.strip_prefix(base).unwrap().to_string_lossy().into_owned()).collect();
     names.sort();
     assert_eq!(names, vec!["a.rs", "b.txt", "sub/c.rs"]);
-    let rx = crate::write_helpers::glob_regex("sub/*.rs").unwrap();
+    let rx = crate::fs_paths::glob_regex("sub/*.rs").unwrap();
     let mut only = Vec::new();
     collect_targets(base, base, Some(&rx), &mut only);
     assert_eq!(only, vec![base.join("sub/c.rs")], "glob matched against relative path");

@@ -1,23 +1,19 @@
-use crate::adapter::{self, NormalizedEvent, Runtime};
+//! Queues each file change for engineerkit, which shows it to the user outside the model's context.
 use crate::audit;
 use crate::cli_diff::clean_rel_path;
 use crate::cli_style::use_diff;
-use serde_json::{json, Value};
+use serde_json::json;
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
-use std::process;
 
 mod render;
-use render::{build_all_lines_diff, build_unified_diff, render_entry};
+use render::{build_all_lines_diff, build_unified_diff};
 
 const MAX_DIFF_LINES: usize = 40;
 const MAX_NEW_LINES: usize = 20;
 const MAX_DEL_LINES: usize = 10;
-const MAX_FILES_PER_FLUSH: usize = 6;
-const MAX_TOTAL_CHARS: usize = 8_000;
-const ENTRY_TTL_SECS: f64 = 300.0;
 
 fn env_truthy(name: &str) -> bool {
     env::var(name).map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")).unwrap_or(false)
@@ -99,50 +95,6 @@ pub fn record_delete_diff(raw_path: &str, summary: &str, preview_content: Option
     if !is_queue_active() { return; }
     let body = preview_content.map(|c| build_all_lines_diff(c, '-', MAX_DEL_LINES)).unwrap_or_default();
     append_entry("Delete", raw_path, summary, &body);
-}
-
-fn pop_queue_file(key: &str) -> Vec<Value> {
-    if key.is_empty() { return Vec::new(); }
-    let path = queue_path_for(key);
-    if !path.is_file() { return Vec::new(); }
-    // Atomic rename avoids losing concurrent appends during read+unlink.
-    let tmp = path.with_extension(format!("pop.{}.jsonl", process::id()));
-    let target = if fs::rename(&path, &tmp).is_ok() { tmp } else { path };
-    let raw = fs::read_to_string(&target).unwrap_or_default();
-    let _ = fs::remove_file(&target);
-    let now = audit::now_sec_ms();
-    raw.lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(|v| { let ts = v.get("ts").and_then(Value::as_f64).unwrap_or(0.0); ts <= 0.0 || (now - ts) <= ENTRY_TTL_SECS })
-        .collect()
-}
-
-fn pop_session_entries(ev: &NormalizedEvent) -> Vec<Value> {
-    let entries = pop_queue_file(&ev.session_id);
-    if !entries.is_empty() || ev.runtime == Runtime::Antigravity { return entries; }
-    let canon = fs::canonicalize(&ev.cwd).unwrap_or_else(|_| ev.cwd.clone());
-    pop_queue_file(&format!("cwd-{}", fnv1a_hex(&canon.to_string_lossy())))
-}
-
-pub fn flush_user_diffs(ev: &NormalizedEvent, cfg: &Value) -> Option<String> {
-    if env_truthy("EK_NO_USER_DIFF") || !adapter::is_hook_enabled(cfg, "user-diff") { return None; }
-    let entries = pop_session_entries(ev);
-    if entries.is_empty() { return None; }
-    let is_md = ev.runtime == Runtime::Antigravity;
-    let (mut blocks, mut total_chars) = (Vec::new(), 0usize);
-    for e in &entries {
-        if blocks.len() >= MAX_FILES_PER_FLUSH || total_chars >= MAX_TOTAL_CHARS { break; }
-        let blk = render_entry(e, is_md);
-        total_chars += blk.len();
-        blocks.push(blk);
-    }
-    let rem = entries.len() - blocks.len();
-    if rem > 0 { blocks.push(format!("... (+{rem} more file change{})", if rem == 1 { "" } else { "s" })); }
-    Some(blocks.join("\n\n"))
-}
-
-pub fn user_markdown_step(markdown: &str) -> Value {
-    json!({"systemMessage": {"systemMessage": "", "metadata": {"user_markdown": markdown}}})
 }
 
 #[cfg(test)]

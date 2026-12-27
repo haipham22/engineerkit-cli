@@ -1,10 +1,8 @@
 use crate::cli_output::{check_cli_privacy, condense_output, record_cli_metric, TARGETED_MAX_OUT};
 use crate::cli_style::{badge, consume_display_flag, fmt_path, paint, use_color, B_CYAN, B_YELLOW, CYAN, DIM, GREEN, YELLOW};
-use crate::fs_paths::has_binary_ext;
+use crate::fs_paths::{glob_regex, has_binary_ext, HEAVY_DIRS};
 use crate::privacy;
-use crate::scout_match::DEFAULT_PATTERNS;
 use crate::symbol_scope::{scopes_for_file, Scope};
-use crate::write_helpers::glob_regex;
 use regex::{Regex, RegexBuilder};
 use std::collections::BTreeMap;
 use std::fs;
@@ -34,7 +32,7 @@ fn collect_search_files(base: &Path, cur: &Path, glob_rx: Option<&Regex>, out: &
     for p in entries {
         let Some(name) = p.file_name().and_then(|n| n.to_str()) else { continue };
         if p.is_dir() {
-            if !DEFAULT_PATTERNS.contains(&name) { collect_search_files(base, &p, glob_rx, out); }
+            if !HEAVY_DIRS.contains(&name) { collect_search_files(base, &p, glob_rx, out); }
         } else if is_scannable_file(&p, name) && glob_allows(base, &p, name, glob_rx) {
             out.push(p);
         }

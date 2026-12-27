@@ -1,5 +1,4 @@
 use crate::cli_diff::{common_affix, lcs_ops};
-use serde_json::Value;
 
 const CTX_LINES: usize = 3;
 const LCS_MAX_CELLS: usize = 40_000;
@@ -63,24 +62,6 @@ pub(super) fn build_all_lines_diff(content: &str, sign: char, max_lines: usize) 
     let mut rows: Vec<String> = lines.iter().take(max_lines).map(|l| format!("{sign}{l}")).collect();
     if lines.len() > max_lines { rows.push(format!("... ({sign}{} more lines)", lines.len() - max_lines)); }
     rows.join("\n")
-}
-
-fn field<'a>(e: &'a Value, key: &str, default: &'a str) -> &'a str {
-    e.get(key).and_then(Value::as_str).unwrap_or(default)
-}
-
-/// One queued entry as a markdown block (Antigravity) or plain text block.
-pub(super) fn render_entry(e: &Value, is_md: bool) -> String {
-    let (verb, path, summary, body) = (field(e, "verb", "Update"), field(e, "path", ""), field(e, "summary", ""), field(e, "body", ""));
-    match (is_md, body.is_empty()) {
-        (true, true) => format!("**{verb}** `{path}` ({summary})"),
-        (true, false) => {
-            let fence = if body.contains("```") { "````" } else { "```" };
-            format!("**{verb}** `{path}` ({summary})\n{fence}diff\n{body}\n{fence}")
-        }
-        (false, true) => format!("{verb}({path}): {summary}"),
-        (false, false) => format!("{verb}({path}): {summary}\n{body}"),
-    }
 }
 
 #[cfg(test)]

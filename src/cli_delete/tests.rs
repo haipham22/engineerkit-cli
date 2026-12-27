@@ -1,6 +1,5 @@
 use super::*;
 use crate::cli_style::tests_support::{sv, TempDir, TestEnv};
-use std::path::PathBuf;
 
 #[test]
 fn short_combo_detection_and_application() {
@@ -131,43 +130,4 @@ fn run_cli_rm_symlink_to_dir_removes_link_only() {
     std::os::unix::fs::symlink(t.path("real"), &link).unwrap();
     assert_eq!(run_cli_rm(&sv(&[&link.to_string_lossy()])), 0);
     assert!(!link.exists() && t.path("real/x.txt").exists());
-}
-
-#[test]
-fn take_shell_rm_flag_cases() {
-    let (mut o, mut end) = (RmOpts::default(), false);
-    assert_eq!(take_shell_rm_flag("--force", &mut o, &mut end), Ok(true));
-    assert_eq!(take_shell_rm_flag("--recursive", &mut o, &mut end), Ok(true));
-    assert_eq!(take_shell_rm_flag("-rf", &mut o, &mut end), Ok(true));
-    assert_eq!(take_shell_rm_flag("-i", &mut o, &mut end), Err(()));
-    assert_eq!(take_shell_rm_flag("x", &mut o, &mut end), Ok(false));
-    assert_eq!(take_shell_rm_flag("--", &mut o, &mut end), Ok(true));
-    assert!(end);
-}
-
-#[test]
-fn parse_shell_rm_redirect_builds_hint() {
-    let t = TestEnv::new("rm-shell");
-    let root = fs::canonicalize(t.root()).unwrap();
-    let roots: Vec<PathBuf> = vec![root.clone()];
-    t.write("a.txt", "a");
-    t.write("d/b.txt", "b");
-    let toks = |v: &[&str]| sv(v);
-    assert!(parse_shell_rm_redirect(&toks(&["rm"]), &root, &roots).is_none());
-    assert!(parse_shell_rm_redirect(&toks(&["rm", "-f"]), &root, &roots).is_none(), "no paths");
-    assert!(parse_shell_rm_redirect(&toks(&["rm", "-i", "a.txt"]), &root, &roots).is_none(), "unsupported flag");
-    assert!(parse_shell_rm_redirect(&toks(&["rm", "/etc/passwd"]), &root, &roots).is_none(), "outside roots");
-    let (msg, paths) = parse_shell_rm_redirect(&toks(&["rm", "a.txt"]), &root, &roots).unwrap();
-    assert_eq!(msg, "File CLI Routing: avoid raw shell rm on workspace files — run `ek rm a.txt`.");
-    assert_eq!(paths, vec![root.join("a.txt").to_string_lossy().into_owned()]);
-    for (flags, want) in [(vec!["-rf"], "ek rm -rf d"), (vec!["-f"], "ek rm -f d"), (vec!["--recursive"], "ek rm -r d")] {
-        let mut v = vec!["rm"];
-        v.extend(flags);
-        v.push("d");
-        let (msg, _) = parse_shell_rm_redirect(&toks(&v), &root, &roots).unwrap();
-        assert!(msg.contains(&format!("`{want}`")), "{msg}");
-    }
-    let (msg, paths) = parse_shell_rm_redirect(&toks(&["rm", "--", "a.txt", "d/b.txt"]), &root, &roots).unwrap();
-    assert!(msg.contains("`ek rm a.txt d/b.txt`"), "{msg}");
-    assert_eq!(paths.len(), 2);
 }

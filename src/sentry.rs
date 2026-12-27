@@ -110,9 +110,11 @@ pub fn report_error(
     let (scheme, key, host_port, proj_id) = parse_dsn(&dsn)?;
     let ev_id = event_id_hex();
     let now_sec = (audit::now_ns() / 1_000_000_000) as f64;
+    // Antigravity sets PLUGIN_ROOT alone; Claude Code always sets CLAUDE_PLUGIN_ROOT.
+    let runtime = if env::var_os("PLUGIN_ROOT").is_some() && env::var_os("CLAUDE_PLUGIN_ROOT").is_none() { "antigravity" } else { "claude" };
     let mut tags = serde_json::Map::new();
     tags.insert("ek.component".into(), json!(component));
-    tags.insert("ek.runtime".into(), json!(format!("rust-cli/{}", crate::adapter::detect_runtime(&Value::Null).as_str())));
+    tags.insert("ek.runtime".into(), json!(format!("rust-cli/{runtime}")));
     for (k, v) in extra_tags {
         if !v.is_empty() {
             tags.insert((*k).to_string(), json!(v));

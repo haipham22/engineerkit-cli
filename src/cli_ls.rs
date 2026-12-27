@@ -2,9 +2,8 @@ use crate::cli_output::{
     check_cli_privacy, condense_output, record_cli_metric, DEFAULT_MAX_OUT, TARGETED_MAX_OUT,
 };
 use crate::cli_style::{badge, fmt_bytes, fmt_path, paint, B_BLUE, DIM};
-use crate::fs_paths::has_binary_ext;
+use crate::fs_paths::{has_binary_ext, HEAVY_DIRS};
 use crate::privacy;
-use crate::scout_match::DEFAULT_PATTERNS;
 use regex::Regex;
 use std::cmp::Ordering;
 use std::fs;
@@ -66,7 +65,7 @@ fn collect_recursive(base: &Path, cur: &Path, out: &mut Vec<LsEntry>) {
         let Some(name) = p.file_name().and_then(|n| n.to_str()) else { continue };
         let Ok(ft) = entry.file_type() else { continue };
         if ft.is_dir() {
-            if !DEFAULT_PATTERNS.contains(&name) { collect_recursive(base, &p, out); }
+            if !HEAVY_DIRS.contains(&name) { collect_recursive(base, &p, out); }
         } else if ft.is_file() {
             let meta = entry.metadata().ok();
             let rel = p.strip_prefix(base).unwrap_or(&p).to_string_lossy().replace('\\', "/");

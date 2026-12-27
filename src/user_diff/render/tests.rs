@@ -1,5 +1,4 @@
 use super::*;
-use serde_json::json;
 
 #[test]
 fn near_change_window() {
@@ -57,16 +56,4 @@ fn build_all_lines_diff_caps() {
     assert_eq!(build_all_lines_diff("", '+', 3), "");
     assert_eq!(build_all_lines_diff("a\nb", '-', 3), "-a\n-b");
     assert_eq!(build_all_lines_diff("a\nb\nc", '+', 2), "+a\n+b\n... (+1 more lines)");
-}
-
-#[test]
-fn render_entry_formats() {
-    let full = json!({"verb": "Update", "path": "p.rs", "summary": "s", "body": "+x"});
-    let empty = json!({"path": "p.rs", "summary": "s"});
-    assert_eq!(render_entry(&full, true), "**Update** `p.rs` (s)\n```diff\n+x\n```");
-    assert_eq!(render_entry(&empty, true), "**Update** `p.rs` (s)");
-    assert_eq!(render_entry(&full, false), "Update(p.rs): s\n+x");
-    assert_eq!(render_entry(&json!({"verb": "Delete", "body": 3}), false), "Delete(): ");
-    let fenced = json!({"verb": "Write", "path": "r.md", "summary": "w", "body": "+```"});
-    assert_eq!(render_entry(&fenced, true), "**Write** `r.md` (w)\n````diff\n+```\n````");
 }

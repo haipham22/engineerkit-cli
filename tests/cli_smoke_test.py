@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-platform E2E tests for `ek` CLI CRUD commands, hooks, and opt-in Sentry."""
+"""Cross-platform E2E tests for `ek` CLI CRUD commands and opt-in Sentry."""
 
 import http.server
 import json
@@ -162,20 +162,26 @@ def main():
         assert rc != 0, (rc, err)
         assert "protected" in err, (rc, err)
 
-        # 4. Privacy guard + multi-line heredoc scout guard
+        # 4. Privacy guard; enclosing definitions; hooks calls from an older engineerkit
         env_p = os.path.join(tmp, ".env")
         open(env_p, "w", encoding="utf-8").write("SECRET=1\n")
         rc, _, err = ek(["read", env_p])
         assert rc == 2, (rc, err)
         assert "APPROVED:" in err, (rc, err)
 
-        hd = "ek write x.rs <<'EOF'\nlet target = 1;\nEOF\nmise exec -- cargo test"
-        rc, out_hd, _ = ek(
-            ["hooks", "pre-tool"],
-            stdin_text=json.dumps({"conversationId": "c1", "workspacePaths": [tmp], "cwd": tmp, "hookEventName": "PreToolUse", "toolCall": {"name": "run_command", "args": {"CommandLine": hd}}}),
-        )
-        assert rc == 0, out_hd
-        assert json.loads(out_hd)["decision"] == "allow", out_hd
+        rc, out, _ = ek(["scope", f"{src_rs}:6", f"{env_p}:1"])
+        assert rc == 0, out
+        assert "calc.rs:5-7 multiply" in out, out
+        rc, _, err = ek(["scope", src_rs])
+        assert rc == 2, err
+
+        rc, out, err = ek(["hooks", "pre-tool"], stdin_text="{}")
+        assert rc == 0, out
+        assert json.loads(out) == {"decision": "allow"}, out
+        assert "2.9.15" in err, err
+        rc, out, _ = ek(["hooks", "session-start"], stdin_text="{}", extra_env={"CLAUDE_PLUGIN_ROOT": tmp})
+        assert rc == 0, out
+        assert "2.9.15" in json.loads(out)["systemMessage"], out
 
         # 5. Sentry stays silent when SENTRY_DSN is unset, and sends Envelope v7 when SENTRY_DSN is provided
         envelopes = []
@@ -194,47 +200,28 @@ def main():
         srv = http.server.HTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         try:
-            rc, out_off, _ = ek(["hooks", "pre-tool", "--__selftest-panic"], stdin_text="{}")
-            assert rc == 0
-            assert json.loads(out_off) == {"decision": "allow"}
+            rc, _, err = ek(["--__selftest-panic"])
+            assert rc == 1, err
+            assert "ek crashed" in err, err
             assert len(envelopes) == 0
 
             dsn = f"http://pub123@127.0.0.1:{srv.server_port}/4242"
-            rc, out_on, _ = ek(["hooks", "pre-tool", "--__selftest-panic"], stdin_text="{}", extra_env={"SENTRY_DSN": dsn})
-            assert rc == 0
-            assert json.loads(out_on) == {"decision": "allow"}
+            rc, _, err = ek(["--__selftest-panic"], extra_env={"SENTRY_DSN": dsn})
+            assert rc == 1, err
             assert len(envelopes) == 1
             assert envelopes[0][0] == "/api/4242/envelope/"
         finally:
             srv.shutdown()
             srv.server_close()
 
-        # 6. User-only side-channel diff (Antigravity post-invocation user_markdown + Claude post-tool systemMessage)
+        # 6. Each change is queued for the user; the model-facing receipt stays short
         qdir = os.path.join(tmp, "udiff-q")
-        sid = "smoke-udiff-1"
-        uenv = {"ANTIGRAVITY_CONVERSATION_ID": sid, "EK_DIFF_QUEUE_DIR": qdir}
-        rc, out_u, _ = ek(["edit", src_rs, "--old", "a + b + 2", "--new", "a + b + 3"], extra_env=uenv)
+        rc, out_u, _ = ek(["edit", src_rs, "--old", "a + b + 2", "--new", "a + b + 3"], extra_env={"ANTIGRAVITY_CONVERSATION_ID": "smoke-1", "EK_DIFF_QUEUE_DIR": qdir})
         assert rc == 0, out_u
         assert "a + b + 3" not in out_u, out_u
-        pev = json.dumps({"hookEventName": "PostInvocation", "conversationId": sid, "cwd": tmp, "workspacePaths": [tmp]})
-        rc, out_pi, _ = ek(["hooks", "post-invocation"], stdin_text=pev, extra_env=uenv)
-        pi_sm = json.loads(out_pi)["injectSteps"][0]["systemMessage"]
-        assert rc == 0, pi_sm
-        assert pi_sm["systemMessage"] == "", pi_sm
-        assert "+    a + b + 3" in pi_sm["metadata"]["user_markdown"], pi_sm
-        rc, out_pi2, _ = ek(["hooks", "post-invocation"], stdin_text=pev, extra_env=uenv)
-        assert rc == 0, out_pi2
-        assert json.loads(out_pi2) == {}, out_pi2
-
-        cc_env = {"CLAUDECODE": "1", "EK_DIFF_QUEUE_DIR": qdir}
-        rc, _, _ = ek(["edit", src_rs, "--old", "a + b + 3", "--new", "a + b + 4"], extra_env=cc_env)
-        assert rc == 0
-        cc_ev = json.dumps({"session_id": "cc-smoke", "cwd": tmp, "tool_name": "Bash", "tool_input": {"command": "ek edit"}})
-        rc, out_cc, _ = ek(["hooks", "post-tool"], stdin_text=cc_ev, extra_env=cc_env)
-        cc_obj = json.loads(out_cc)
-        assert rc == 0, cc_obj
-        assert cc_obj.get("continue") is True, cc_obj
-        assert "+    a + b + 4" in cc_obj.get("systemMessage", ""), cc_obj
+        with open(os.path.join(qdir, "ek-udiff-smoke-1.jsonl"), encoding="utf-8") as fh:
+            row = json.loads(fh.read())
+        assert "+    a + b + 3" in row["body"], row
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     import cli_ls_sort_test

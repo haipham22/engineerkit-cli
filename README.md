@@ -4,10 +4,9 @@
 [![Release](https://img.shields.io/github/v/release/haipham22/engineerkit-cli)](https://github.com/haipham22/engineerkit-cli/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Fast, zero-daemon native Rust CLI for token-efficient file CRUD and 1-spawn lifecycle hooks in AI coding agents (**Claude Code** & **Google Antigravity**).
+Fast, zero-daemon native Rust CLI for token-efficient file reading, search and editing by AI coding agents (**Claude Code** & **Google Antigravity**). It is only a file tool: the guards, routing and reminders that make agents use it live in the engineerkit plugin.
 
-- **Sub-millisecond file CRUD** (`0.6 ms` p50 internal `exec_ms`, `50.9 ms` end-to-end) with inline-safe UTF-8 byte tee condensing (`5,500–7,600` bytes), recursive/sorted `ek ls -R --sort`, atomic in-place `ek sort -w`, symbol outline, **symbol-aware navigation** (`ek grep --scope`, `ek read --def` via embedded tree-sitter), `:start-end` / `:-N` tail slices, archive reading (`.zip`/`.whl`/`.jar`), atomic syntax validation, pure ASCII 1-line receipts by default, opt-in ANSI/RGB mini-diffs (`--diff`, `--color`), and **zero-model-token inline user diffs** via side-channel hooks.
-- **1-spawn unified lifecycle hooks** (`ek hooks session-start | pre-invocation | user-prompt | pre-tool | post-tool | post-invocation`) covering privacy guards, scout context guards, write-integrity checks, file-tool routing, native `Grep` enclosing-definition annotation, and zero-token user diff flushing in `3.5–11 ms`.
+- **Sub-millisecond file CRUD** (`0.6 ms` p50 internal `exec_ms`, `50.9 ms` end-to-end) with inline-safe UTF-8 byte tee condensing (`5,500–7,600` bytes), recursive/sorted `ek ls -R --sort`, atomic in-place `ek sort -w`, symbol outline, **symbol-aware navigation** (`ek grep --scope`, `ek read --def` via embedded tree-sitter), `:start-end` / `:-N` tail slices, archive reading (`.zip`/`.whl`/`.jar`), atomic syntax validation, pure ASCII 1-line receipts by default, opt-in ANSI/RGB mini-diffs (`--diff`, `--color`), and a per-session queue of user-only diffs that costs no model tokens.
 - **Small & privacy-first**: `regex` + `serde_json` + embedded tree-sitter grammars for 7 languages (~8 MB binary, no runtime downloads), static musl Linux / native macOS / native Windows binaries, and **default-off** telemetry (`SENTRY_DSN` is opt-in only).
 
 ## Benchmarks
@@ -21,7 +20,7 @@ Measured across **4,800+ live agent tool calls** (last 7 days) in production ses
 | Antigravity (Built-in tools) | 825 (517/171/137) | `140.8 / 6000.0 ms` | `30+1262t` | baseline | `2749t` | 0.0% |
 | Claude Code (Built-in tools) | 631 (212/340/79) | `122.0 / 347.0 ms` | `29+1048t` | baseline | `1414t` | 7.4% |
 | Stdio File MCP Hub (Python) | 1,570 (1053/393/124) | `100.2 / 196.4 ms` | `61+902t` | 79.4% | `2582t` | 5.3% |
-| **`ek` CLI (End-to-end w/ hooks)** | **1,802 (1008/578/216)** | **`50.9 / 205.4 ms`** | **`19+946t`** | **99.8%** | **`1620t`** | **0.0%** |
+| **`ek` CLI (End-to-end, with the hooks of `0.1.17`)** | **1,802 (1008/578/216)** | **`50.9 / 205.4 ms`** | **`19+946t`** | **99.8%** | **`1620t`** | **0.0%** |
 | **`ek` CLI (Internal Rust `exec_ms`)** | **1,802 (1008/578/216)** | **`0.6 / 14.7 ms`** | **`19+946t`** | **99.8%** | **`1620t`** | **0.0%** |
 
 - **2.8× faster** end-to-end than Antigravity built-in file tools, **2.4× faster** than Claude Code built-in tools, and **2.0× faster** than a persistent stdio MCP daemon (with zero background daemon RAM).
@@ -40,16 +39,6 @@ Measured across **4,800+ live agent tool calls** (last 7 days) in production ses
 | `ek patch` | `0.63 ms` | `16.4 ms` | Anchor block patch + atomic syntax rollback (`.py` parsed in-process by tree-sitter; `python3 ast` runs only to confirm a suspected error — p95 measured before this change) |
 | `ek read` (batch multi-file) | `0.85 ms` | `2.06 ms` | Multi-file batched read in 1 turn |
 | `ek grep` | `2.92 ms` | `66.3 ms` | Workspace regex/literal search with glob & context lines |
-
-### 3. Unified Lifecycle Hook Overhead
-
-Replacing 4–10 per-event Python hook subprocesses with a single compiled `ek hooks <event>` binary invocation:
-
-| Lifecycle Event | Legacy Python Hooks | `ek hooks` (Native Rust) | Speedup |
-|---|---:|---:|---:|
-| Read / Shell `PreToolUse` (Claude Code, 2 guards) | `43.4 ms` | **`3.5 – 6.2 ms`** | **~7–12×** |
-| Read / Shell `PreToolUse` (Antigravity, 4 guards) | `87.9 ms` | **`6.2 – 11.1 ms`** | **~8–14×** |
-| Write / Edit Full Lifecycle (`PreToolUse` + `PostToolUse`, 10 guards) | `202.0 ms` | **`6.5 – 11.5 ms`** | **~18–31×** |
 
 ## Install
 
@@ -76,6 +65,7 @@ cargo install --git https://github.com/haipham22/engineerkit-cli
 ```sh
 ek ls [dir] [-R] [--sort name|lines|size|mtime] [-r] [-g '<regex>'] [-s 1 -e 50]
 ek grep '<pattern>' [dir_or_files...] [-g '*.rs'] [-C 2] [-l] [-F] [-i] [--scope]  # --scope: enclosing def per match (py, js, ts, tsx, go, rs, java)
+ek scope <file>:<line>[,<line>...] ...    # the definition enclosing each line
 ek read <file[:start-end|:-N|:N-]...> [--outline] [-t|--tail N] [-g '<pat>' -C 2] [--json-path a.b] [--entry inner/path] [--def Name|Outer/name|name@line]
 ek sort [file...] [-u] [-n] [-h] [-r] [-i] [-k <col>] [-t <sep>] [-w|--write] [-s 1 -e 50]
 ek write <file> [--text '...']            # or pass content via stdin / heredoc
@@ -86,6 +76,7 @@ EOF
 ek patch-json <file.json> --set 'scripts.test="pytest"' --del 'old.key'
 ek replace '<old>' '<new>' [dir] [-g '*.ts'] [-E] [--dry-run]
 ek rm [-f] [-r] <file_or_dir...>
+ek doctor                                 # version, metrics folder, crash-reporting state
 ```
 
 ## Symbol-Aware Navigation
@@ -114,20 +105,12 @@ $ ek read src/pets.py --def PetApi/get_pet@5    # reads exactly lines 5-6
 ```
 
 - `--def` takes `name`, `Outer/name`, or either with `@line`; ambiguity exits `1` with the candidates instead of guessing.
-- The `post-tool` hook applies the same annotation to Claude Code's native `Grep` (`output_mode: content`) via `additionalContext`. Disable it with `.ek.json` `{"hooks": {"grep-scope": false}}`.
+- `ek scope src/pets.py:3,6` prints the same `↳` lines for hits found by another search tool. Up to 50 files per call; unreadable, sensitive (`.env`, keys) and larger than 2 MiB files are skipped.
 - Known limit: Python decorator lines are not included in a definition's range.
 
-## Lifecycle Hooks
+## Hooks moved to engineerkit
 
-```sh
-ek hooks session-start
-ek hooks pre-invocation
-ek hooks user-prompt
-ek hooks pre-tool
-ek hooks post-tool
-ek hooks post-invocation
-ek doctor
-```
+Since `0.1.18`, `ek hooks <event>` does nothing except point to the plugin: the hooks run from **engineerkit `2.9.15` or later**. With an older engineerkit, update the plugin, or stay on `ek` `0.1.17`.
 
 ## Environment Variables
 
@@ -135,8 +118,8 @@ ek doctor
 |---|---|---|
 | `EK_COLOR` / `NO_COLOR` | off (`0`) | Set `EK_COLOR=1` (or pass `--color`) to enable ANSI/RGB color palette; `--no-color` / `NO_COLOR=1` forces plain text |
 | `EK_DIFF` | off (`0`) | Set `EK_DIFF=1` (or pass `--diff`) to include inline diff hunks on `write`/`edit`/`patch`/`patch-json`/`sort -w`/`rm`; `--no-diff` forces compact receipts |
-| `EK_NO_USER_DIFF` | off (`0`) | Set `EK_NO_USER_DIFF=1` (or `.ek.json` `hooks."user-diff": false`) to disable side-channel user diffs (`PostInvocation` `metadata.user_markdown` on Antigravity, `PostToolUse` `systemMessage` on Claude Code) |
-| `EK_DIFF_QUEUE_DIR` | OS temp dir | Optional directory for session-scoped `ek-udiff-<session>.jsonl` side-channel diff queues |
+| `EK_NO_USER_DIFF` | off (`0`) | Set `EK_NO_USER_DIFF=1` to stop queueing user-only diffs |
+| `EK_DIFF_QUEUE_DIR` | OS temp dir | Folder of the per-session `ek-udiff-<session>.jsonl` diff queues, which engineerkit shows to the user |
 | `SENTRY_DSN` | unset (off) | Optional Sentry DSN for opt-in crash reporting |
 | `EK_NO_TELEMETRY` / `DO_NOT_TRACK` | unset | Force-disable crash reporting even when `SENTRY_DSN` is set |
 | `EK_FILE_METRICS_DIR` | `~/.cache/ek-file-metrics` | Local JSONL metrics directory |

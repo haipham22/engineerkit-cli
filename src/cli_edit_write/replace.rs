@@ -1,10 +1,8 @@
 use crate::cli_output::{check_cli_privacy, record_cli_metric};
 use crate::cli_style::{badge, consume_display_flag, fmt_path, paint, use_color, B_CYAN, CYAN, DIM, GREEN, RED};
-use crate::fs_paths::has_binary_ext;
+use crate::fs_paths::{glob_regex, has_binary_ext, HEAVY_DIRS};
 use crate::privacy;
-use crate::scout_match::DEFAULT_PATTERNS;
 use crate::user_diff;
-use crate::write_helpers::glob_regex;
 use regex::Regex;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -53,7 +51,7 @@ fn collect_targets(cur: &Path, base: &Path, glob_rx: Option<&Regex>, out: &mut V
         let p = e.path();
         let Some(name) = p.file_name().and_then(|n| n.to_str()) else { continue };
         if p.is_dir() {
-            if !DEFAULT_PATTERNS.contains(&name) { collect_targets(&p, base, glob_rx, out); }
+            if !HEAVY_DIRS.contains(&name) { collect_targets(&p, base, glob_rx, out); }
         } else if is_candidate_file(&p, name, base, glob_rx) {
             out.push(p);
         }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::adapter::{NormalizedEvent, Runtime};
+use serde_json::json;
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -40,22 +40,6 @@ impl Drop for EnvGuard {
         for (k, v) in self.0.drain(..).rev() {
             match v { Some(val) => env::set_var(k, val), None => env::remove_var(k) }
         }
-    }
-}
-
-fn ev(hook_event: &str) -> NormalizedEvent {
-    NormalizedEvent {
-        runtime: Runtime::Antigravity,
-        hook_event: hook_event.into(),
-        session_id: "sess-audit".into(),
-        transcript_path: String::new(),
-        cwd: PathBuf::from("/"),
-        plugin_root: PathBuf::from("/"),
-        artifact_dir: String::new(),
-        invocation_num: None,
-        tool_name: "Read".into(),
-        tool_input: json!({}),
-        raw_args: json!({}),
     }
 }
 
@@ -116,116 +100,4 @@ fn append_jsonl_silently_skips_uncreatable_dir() {
     append_jsonl("x.jsonl", &json!({"a": 1}));
     assert!(!blocker.join("sub").exists());
     assert_eq!(fs::read_to_string(&blocker).unwrap(), "x");
-}
-
-#[test]
-fn redact_command_masks_secrets() {
-    assert_eq!(redact_command("aws AKIAABCDEFGHIJKLMNOP"), "aws [REDACTED]");
-    assert_eq!(redact_command("x sk-abcdefghijklmnop y"), "x [REDACTED] y");
-    assert_eq!(redact_command("ghp_abcdefghijklmnopqrst"), "[REDACTED]");
-    assert_eq!(redact_command("glpat-abcdefghijkl1"), "[REDACTED]");
-    assert_eq!(redact_command("curl -H 'Authorization: Bearer abcdefgh123'"), "curl -H 'Authorization: Bearer [REDACTED]'");
-    assert_eq!(redact_command("mysql --password=hunter22 db"), "mysql --password=[REDACTED] db");
-    assert_eq!(redact_command("API_KEY: abc123;"), "API_KEY: [REDACTED];");
-    assert_eq!(redact_command("git clone https://user:pass@host/repo"), "git clone https://user:[REDACTED]@host/repo");
-    assert_eq!(redact_command("  ls  "), "ls");
-}
-
-#[test]
-fn redact_command_flattens_newlines_and_truncates() {
-    assert_eq!(redact_command("a\r\nb\nc"), "a ↵ b ↵ c");
-    let long = "é".repeat(500);
-    let out = redact_command(&long);
-    assert_eq!(out.chars().count(), MAX_CMD_CHARS);
-}
-
-#[test]
-fn quote_state_tracks_quotes_and_escapes() {
-    let mut q = QuoteState::default();
-    assert!(q.step(b'a'));
-    assert!(!q.step(b'\\'));
-    assert!(!q.step(b'|'), "escaped byte is not unquoted");
-    assert!(!q.step(b'\''));
-    assert!(!q.step(b'|'));
-    assert!(!q.step(b'"'), "double quote inside single quotes is literal");
-    assert!(!q.step(b'\\'), "backslash in single quotes does not escape");
-    assert!(!q.step(b'\''));
-    assert!(q.step(b'x'));
-    assert!(!q.step(b'"'));
-    assert!(!q.step(b'\''), "single quote inside double quotes is literal");
-    assert!(!q.step(b'"'));
-    assert!(q.step(b'y'));
-}
-
-#[test]
-fn scan_shell_flags_detects_operators() {
-    assert_eq!(scan_shell_flags("ls"), (false, false, false));
-    assert_eq!(scan_shell_flags("ls | wc"), (true, false, false));
-    assert_eq!(scan_shell_flags("a || b"), (false, true, false));
-    assert_eq!(scan_shell_flags("a && b"), (false, true, false));
-    assert_eq!(scan_shell_flags("a; b"), (false, true, false));
-    assert_eq!(scan_shell_flags("a\nb"), (false, true, false));
-    assert_eq!(scan_shell_flags("a > f"), (false, false, true));
-    assert_eq!(scan_shell_flags("a < f"), (false, false, true));
-    assert_eq!(scan_shell_flags("echo 'a|b' \"c>d\" e\\;f"), (false, false, false));
-    assert_eq!(scan_shell_flags("a | b > c && d"), (true, true, true));
-}
-
-#[test]
-fn extract_cmd_head_skips_env_and_mise() {
-    assert_eq!(extract_cmd_head("ls -la"), "ls");
-    assert_eq!(extract_cmd_head("FOO=1 BAR=2 /usr/bin/git status"), "git");
-    assert_eq!(extract_cmd_head("mise exec -- cargo test"), "cargo");
-    assert_eq!(extract_cmd_head("/opt/bin/mise exec -- 'npm' run"), "npm");
-    assert_eq!(extract_cmd_head("mise exec"), "mise");
-    assert_eq!(extract_cmd_head("--flag=1"), "--flag=1");
-    assert_eq!(extract_cmd_head(""), "");
-    assert_eq!(extract_cmd_head("A=1"), "");
-}
-
-#[test]
-fn record_hook_event_writes_row_with_redacted_reason() {
-    let _l = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let tmp = TempDir::new("audit-hook");
-    let mut g = EnvGuard::default();
-    g.set("EK_FILE_METRICS_DIR", tmp.path());
-    let t0 = Instant::now();
-    let long_reason = format!("token=abc123 {}", "x".repeat(400));
-    record_hook_event("hook-a", &ev("PreToolUse"), "", "deny", Some(&long_reason), t0);
-    record_hook_event("hook-b", &ev("X"), "PostToolUse", "allow", Some(""), t0);
-    let rows = read_rows(&tmp.path().join("hook-events.jsonl"));
-    assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0]["hook"], "hook-a");
-    assert_eq!(rows[0]["event"], "PreToolUse", "falls back to ev.hook_event");
-    assert_eq!(rows[0]["runtime"], "antigravity");
-    assert_eq!(rows[0]["session_id"], "sess-audit");
-    assert_eq!(rows[0]["tool"], "Read");
-    assert_eq!(rows[0]["decision"], "deny");
-    let reason = rows[0]["reason"].as_str().unwrap();
-    assert!(reason.starts_with("token=[REDACTED] x"));
-    assert_eq!(reason.chars().count(), MAX_REASON_CHARS);
-    assert!(rows[0]["ms"].as_f64().unwrap() >= 0.0);
-    assert_eq!(rows[1]["event"], "PostToolUse");
-    assert!(rows[1].get("reason").is_none(), "empty reason omitted");
-}
-
-#[test]
-fn record_command_event_writes_flags_and_head() {
-    let _l = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let tmp = TempDir::new("audit-cmd");
-    let mut g = EnvGuard::default();
-    g.set("EK_FILE_METRICS_DIR", tmp.path());
-    record_command_event("s1", "claude", "PASSWORD=x cat a | grep b > out", 12.3456, true);
-    record_command_event("s2", "antigravity", "ls", -5.0, false);
-    let rows = read_rows(&tmp.path().join("command-events.jsonl"));
-    assert_eq!(rows[0]["cmd_head"], "cat");
-    assert_eq!(rows[0]["has_pipe"], true);
-    assert_eq!(rows[0]["has_chain"], false);
-    assert_eq!(rows[0]["has_redirect"], true);
-    assert_eq!(rows[0]["wall_ms"], 12.35);
-    assert_eq!(rows[0]["is_error"], true);
-    assert_eq!(rows[0]["cmd"], "PASSWORD=[REDACTED] cat a | grep b > out");
-    assert_eq!(rows[1]["wall_ms"], 0.0);
-    assert_eq!(rows[1]["runtime"], "antigravity");
-    assert_eq!(rows[1]["session_id"], "s2");
 }

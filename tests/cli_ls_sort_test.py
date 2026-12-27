@@ -107,12 +107,8 @@ def run_tests(ek=_default_ek):
         # No leftover temp files
         assert not [n for n in os.listdir(tmp) if n.startswith(".ek-sort-tmp-")], os.listdir(tmp)
 
-        pev = json.dumps({"hookEventName": "PostInvocation", "conversationId": sid, "cwd": tmp, "workspacePaths": [tmp]})
-        rc, out_pi, _ = ek(["hooks", "post-invocation"], stdin_text=pev, extra_env=uenv)
-        pi_sm = json.loads(out_pi)["injectSteps"][0]["systemMessage"]
-        assert rc == 0, pi_sm
-        assert pi_sm["systemMessage"] == "", pi_sm
-        assert ".gitignore" in pi_sm["metadata"]["user_markdown"], pi_sm
+        with open(os.path.join(qdir, f"ek-udiff-{sid}.jsonl"), encoding="utf-8") as fh:
+            assert json.loads(fh.read())["path"].endswith(".gitignore")
 
         # Second run is a clean no-op
         rc, out_w2, _ = ek(["sort", "-uw", gi], extra_env=uenv)

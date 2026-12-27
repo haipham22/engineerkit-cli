@@ -1,3 +1,18 @@
+## [0.1.18] (2026-12-27)
+
+### ⚠ BREAKING CHANGES
+
+* **hooks:** `ek` is only a file tool now. Every lifecycle hook (guards, file-tool routing, reminders, update check, user-diff display) moved into engineerkit `2.9.15`. `ek hooks <event>` stays as a stub that never blocks and says so; with an older engineerkit its guards and reminders are off, so update the plugin first or stay on `0.1.17`
+* **cli (`ek check-update`):** removed, it checked engineerkit rather than `ek`
+
+### 🚀 Features
+
+* **cli (`ek scope`):** `ek scope <file>:<line>[,<line>...] ...` prints the definition enclosing each line, for hits found by another search tool
+
+### 🐛 Bug Fixes
+
+* **cli:** an internal crash prints `error: ek crashed: …` and exits `1`; it used to exit `0` silently, so a failed edit looked like a success
+
 ## [0.1.17] (2026-12-27)
 
 ### 🚀 Features
