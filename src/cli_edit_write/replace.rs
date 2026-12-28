@@ -38,7 +38,7 @@ fn parse_args(args: &[String]) -> Result<ReplaceArgs, i32> {
 }
 
 fn is_candidate_file(p: &Path, name: &str, base: &Path, glob_rx: Option<&Regex>) -> bool {
-    if !p.is_file() || has_binary_ext(name) || privacy::is_privacy_sensitive(name) { return false; }
+    if !p.is_file() || has_binary_ext(name) || privacy::is_left_out_of_walks(name) { return false; }
     let Some(grx) = glob_rx else { return true };
     let rel = p.strip_prefix(base).unwrap_or(p).to_string_lossy().replace('\\', "/");
     grx.is_match(name) || grx.is_match(&rel)
@@ -50,6 +50,7 @@ fn collect_targets(cur: &Path, base: &Path, glob_rx: Option<&Regex>, out: &mut V
     for e in rd.flatten() {
         let p = e.path();
         let Some(name) = p.file_name().and_then(|n| n.to_str()) else { continue };
+        if p.is_symlink() { continue; } // it may lead out of the folder
         if p.is_dir() {
             if !HEAVY_DIRS.contains(&name) { collect_targets(&p, base, glob_rx, out); }
         } else if is_candidate_file(&p, name, base, glob_rx) {

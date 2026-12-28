@@ -1,3 +1,10 @@
+## [0.1.20] (2026-12-28)
+
+### 🐛 Bug Fixes
+
+* **cli (`ek grep`, `ek replace`):** a folder-wide search or replace no longer follows symlinks inside the folder, like `grep -r`. A link could lead out of the folder, print a `.env` file or change a file elsewhere. A link given as the path itself is still followed
+* **cli (`ek grep`, `ek replace`):** source files with `credentials` in the name, such as `credentials.ts`, are searched and changed too; a rename over a project used to miss them without a word
+
 ## [0.1.19] (2026-12-27)
 
 ### 🚀 Features

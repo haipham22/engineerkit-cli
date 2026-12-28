@@ -124,3 +124,16 @@ fn run_cli_replace_end_to_end() {
     assert_eq!(run_cli_replace(&sv(&["old", "fresh"])), 0);
     assert_eq!(fs::read_to_string(t.path("src/b.txt")).unwrap(), "fresh");
 }
+
+#[cfg(unix)]
+#[test]
+fn collect_targets_skips_links() {
+    let t = TestEnv::new("rep-links");
+    t.write("out/a.txt", "x");
+    t.write("in/credentials.ts", "x");
+    std::os::unix::fs::symlink("../out/a.txt", t.root().join("in/file.txt")).unwrap();
+    std::os::unix::fs::symlink("../out", t.root().join("in/dir")).unwrap();
+    let (base, mut found) = (t.root().join("in"), Vec::new());
+    collect_targets(&base, &base, None, &mut found);
+    assert_eq!(found, [base.join("credentials.ts")]);
+}

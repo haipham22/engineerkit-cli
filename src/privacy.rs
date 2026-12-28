@@ -45,5 +45,13 @@ pub fn is_privacy_sensitive(raw_path: &str) -> bool {
     privacy_regexes().iter().any(|rx| rx.is_match(base) || rx.is_match(&clean))
 }
 
+/// Files a folder-wide search or replace leaves out: sensitive ones, but not source code such as `credentials.ts`,
+/// or a rename over the project would silently miss it.
+pub fn is_left_out_of_walks(name: &str) -> bool {
+    static SOURCE: OnceLock<Regex> = OnceLock::new();
+    let source = SOURCE.get_or_init(|| Regex::new(r"(?i)^[^.].*\.(tsx?|jsx?|[mc][jt]s|pyi?|go|rs|java|kts?|rb|php|cs|swift|dart|scala|vue|svelte|astro|c|cc|cpp|h|hpp|css|scss|less)$").unwrap());
+    is_privacy_sensitive(name) && !source.is_match(name)
+}
+
 #[cfg(test)]
 mod tests;

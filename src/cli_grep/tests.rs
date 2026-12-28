@@ -53,3 +53,19 @@ fn max_count_limits_files_with_l_and_rejects_bad_values() {
     assert_eq!(scan(&["hit", "-m", "0"]).err(), Some(2));
     assert_eq!(scan(&["hit", "-m", "src"]).err(), Some(2));
 }
+
+#[cfg(unix)]
+#[test]
+fn folder_search_skips_links_but_not_source_files_named_credentials() {
+    let t = crate::tests::TempDir::new("grep-links");
+    for name in ["out/a.txt", "in/b.txt", "in/credentials.ts", "in/credentials.json"] { t.write(name, "x"); }
+    std::os::unix::fs::symlink("../out/a.txt", t.join("in/file.txt")).unwrap();
+    std::os::unix::fs::symlink("../out", t.join("in/dir")).unwrap();
+    std::os::unix::fs::symlink("in", t.join("top")).unwrap();
+    for start in ["in", "top"] {
+        let (base, mut found) = (t.join(start), Vec::new());
+        collect_search_files(&base, &base, None, &mut found);
+        let names: Vec<String> = found.iter().map(|p| display_rel(p, &base)).collect();
+        assert_eq!(names, ["b.txt", "credentials.ts"], "{start}");
+    }
+}

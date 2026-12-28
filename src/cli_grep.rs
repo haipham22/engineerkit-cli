@@ -14,7 +14,7 @@ const MAX_SCAN_FILE_BYTES: u64 = 2 * 1024 * 1024;
 struct GrepOpts { pat: Option<String>, scope_dir: String, glob_pat: Option<String>, ctx: usize, files_only: bool, fixed: bool, icase: bool, scope: bool, max_c: usize, max_count: usize }
 
 fn is_scannable_file(p: &Path, name: &str) -> bool {
-    p.is_file() && !has_binary_ext(name) && !privacy::is_privacy_sensitive(name)
+    p.is_file() && !has_binary_ext(name) && !privacy::is_left_out_of_walks(name)
         && !p.metadata().map(|m| m.len() > MAX_SCAN_FILE_BYTES).unwrap_or(true)
 }
 
@@ -24,6 +24,7 @@ fn glob_allows(base: &Path, p: &Path, name: &str, glob_rx: Option<&Regex>) -> bo
     grx.is_match(name) || grx.is_match(&rel)
 }
 
+/// Like `grep -r`: a symlink is followed only when it is the path given, never inside the folder.
 fn collect_search_files(base: &Path, cur: &Path, glob_rx: Option<&Regex>, out: &mut Vec<PathBuf>) {
     if cur.is_file() { out.push(cur.to_path_buf()); return; }
     let Ok(rd) = fs::read_dir(cur) else { return };
@@ -31,6 +32,7 @@ fn collect_search_files(base: &Path, cur: &Path, glob_rx: Option<&Regex>, out: &
     entries.sort();
     for p in entries {
         let Some(name) = p.file_name().and_then(|n| n.to_str()) else { continue };
+        if p.is_symlink() { continue; }
         if p.is_dir() {
             if !HEAVY_DIRS.contains(&name) { collect_search_files(base, &p, glob_rx, out); }
         } else if is_scannable_file(&p, name) && glob_allows(base, &p, name, glob_rx) {
