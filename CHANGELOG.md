@@ -8,6 +8,9 @@
 * **cli (`ek grep`, `ek replace`):** the answer names the files a folder-wide search or replace left out because they may hold secrets
 * **cli (`ek read`):** the notice of a long file names the lines that are really missing, with the line numbers of the file, and the saved copy holds the whole text. The output was cut twice, so the notice of 1,500 lines said one line was missing
 * **cli (`ek grep`, `ek replace`):** source files with `credentials` in the name, such as `credentials.ts`, are searched and changed too; a rename over a project used to miss them without a word
+* **cli (all file commands):** guides such as `docs/credentials-guide.md` and files below a project folder such as `credentials-service/` are no longer taken for secrets; `secrets.local.toml`, `secrets.prod.json`, `secrets.conf`, `.xml`, `.tf` and backups such as `secrets.toml.bak` are
+* **cli (`ek read`):** a text file with an archive name, such as a Git LFS pointer called `data.zip`, is shown as text
+* **cli (`ek grep`, `ek replace`):** `-g 'src/**/*.ts'` also finds files directly in `src/`, and `-g '\[id\].ts'` finds `[id].ts`
 
 ## [0.1.19] (2026-12-27)
 

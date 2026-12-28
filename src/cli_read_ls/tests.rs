@@ -143,7 +143,9 @@ fn load_one_handles_paths_ranges_and_errors() {
     assert_eq!(load_one(&t.path("nope.txt").to_string_lossy(), &o).err(), Some(1));
     assert_eq!(load_one(".env", &o).err(), Some(2));
     let tar = t.path("bad.tar.gz").to_string_lossy().into_owned();
-    std::fs::write(&tar, "not an archive").unwrap();
+    std::fs::write(&tar, "version https://git-lfs\n").unwrap();
+    assert_eq!(load_one(&tar, &o).unwrap().content, "version https://git-lfs\n", "a text file with an archive name");
+    std::fs::write(&tar, b"\xff\xfe broken").unwrap();
     assert_eq!(load_one(&tar, &o).err(), Some(1), "broken archive -> error");
 }
 

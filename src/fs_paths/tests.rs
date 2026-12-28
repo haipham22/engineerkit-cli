@@ -25,3 +25,11 @@ fn glob_regex_translates_stars_and_escapes() {
     assert!(!lit.is_match("axb"), "dot is escaped");
     assert_eq!(glob_regex("").unwrap().as_str(), "^$");
 }
+
+#[test]
+fn glob_regex_folders_and_escaped_brackets() {
+    let any = glob_regex("src/**/*.ts").unwrap();
+    for p in ["src/a.ts", "src/x/y/a.ts"] { assert!(any.is_match(p), "{p}"); }
+    assert!(!any.is_match("lib/src.ts"));
+    assert!(glob_regex(r"\[id\].ts").unwrap().is_match("[id].ts"));
+}

@@ -20,10 +20,11 @@ fn safe_template_files() {
 #[test]
 fn privacy_sensitive_paths() {
     for p in [".env", ".env.local", "app/prod.env", "a/.env.dev", "Credentials.json", "secrets.yaml", "secret.yml",
-              "tls/server.pem", "my.key", "~/.ssh/id_rsa.pub", "id_ed25519", "APPROVED:.env", "%2Eenv", "dir\\.env", ".ENV", "secrets.toml", "secrets.json"] {
+              "tls/server.pem", "my.key", "~/.ssh/id_rsa.pub", "id_ed25519", "APPROVED:.env", "%2Eenv", "dir\\.env", ".ENV", "secrets.toml", "secrets.json",
+              "secrets.local.toml", "secrets.conf", "secrets.toml.bak", "credentials.md", ".credentials.md", "credentials/prod.md.json"] {
         assert!(is_privacy_sensitive(p), "{p}");
     }
-    for p in ["", "src/main.rs", ".env.example", "environment.ts", "keys.rs"] {
+    for p in ["", "src/main.rs", ".env.example", "environment.ts", "keys.rs", "docs/credentials-guide.md", "notes-Credentials.md", "secrets.test.ts"] {
         assert!(!is_privacy_sensitive(p), "{p}");
     }
 }
@@ -32,4 +33,12 @@ fn privacy_sensitive_paths() {
 fn approval_prefix() {
     assert!(has_approval_prefix("APPROVED:.env"));
     assert!(!has_approval_prefix(".env"));
+}
+
+#[test]
+fn a_project_folder_named_credentials_service_is_not_a_secret() {
+    for p in ["/x/credentials-service/src/a.ts", "../credentials-service/a.ts"] { assert_eq!(sensitive_target(p), None, "{p}"); }
+    for p in ["/x/credentials-service/.env", "/x/aws-credentials/prod.json", "/x/credentials/a.json", "../credentials"] { assert!(sensitive_target(p).is_some(), "{p}"); }
+    let here = std::env::current_dir().unwrap().join("src/main.rs");
+    assert_eq!(sensitive_target(&here.to_string_lossy()), None);
 }

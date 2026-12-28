@@ -149,7 +149,10 @@ struct Loaded { path: String, content: String, eff: Slice }
 fn load_one(f_arg: &str, o: &ReadOpts) -> Result<Loaded, i32> {
     let (fpath_raw, inline_s, inline_e, inline_tail) = parse_file_slice(f_arg);
     let fpath = check_cli_privacy(&fpath_raw).map_err(|m| { eprintln!("error: {m}"); 2 })?;
-    let res = if is_archive_path(fpath) { read_archive_text(fpath, o.entry.as_deref()) } else { fs::read_to_string(fpath).map_err(|e| e.to_string()) };
+    let res = if is_archive_path(fpath) {
+        // A Git LFS pointer called data.zip is text.
+        read_archive_text(fpath, o.entry.as_deref()).or_else(|e| if o.entry.is_none() { fs::read_to_string(fpath).map_err(|_| e) } else { Err(e) })
+    } else { fs::read_to_string(fpath).map_err(|e| e.to_string()) };
     let content = res.map_err(|e| { eprintln!("error: {fpath}: {e}"); 1 })?;
     let explicit = match o.def.as_deref() {
         Some(q) => def_range(fpath, &content, q).map_err(|m| { eprintln!("error: {m}"); 1 })?,

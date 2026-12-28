@@ -23,12 +23,18 @@ pub const HEAVY_DIRS: &[&str] = &[
     "__pycache__", ".venv", "venv", "vendor", "target", ".git", "coverage",
 ];
 
-/// `**` crosses `/`, `*` does not; everything else is literal.
+/// `**` crosses `/` (`**/` also stands for no folder at all), `*` does not, `\[` is a plain `[`; everything else is literal.
 pub fn glob_regex(pattern: &str) -> Option<Regex> {
     let chars: Vec<char> = pattern.chars().collect();
     let (mut out, mut i) = (String::from("^"), 0);
     while i < chars.len() {
-        if i + 1 < chars.len() && chars[i] == '*' && chars[i + 1] == '*' {
+        if chars[i] == '\\' && i + 1 < chars.len() {
+            out.push_str(&regex::escape(&chars[i + 1].to_string()));
+            i += 2;
+        } else if chars[i..].starts_with(&['*', '*', '/']) {
+            out.push_str("(?:.*/)?");
+            i += 3;
+        } else if i + 1 < chars.len() && chars[i] == '*' && chars[i + 1] == '*' {
             out.push_str(".*");
             i += 2;
         } else if chars[i] == '*' {

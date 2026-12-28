@@ -54,7 +54,7 @@ fn collect_targets(cur: &Path, base: &Path, glob_rx: Option<&Regex>, out: &mut V
         if p.is_dir() {
             if !HEAVY_DIRS.contains(&name) { collect_targets(&p, base, glob_rx, out, left_out); }
         } else if is_candidate_file(&p, name, base, glob_rx) {
-            if privacy::is_left_out_of_walks(name) { left_out.push(name.to_string()); } else { out.push(p); }
+            if privacy::is_left_out_of_walks(name) { left_out.push(crate::cli_grep::display_rel(&p, base)); } else { out.push(p); }
         }
     }
 }

@@ -75,7 +75,7 @@ fn parse_grep_args(args: &[String]) -> Result<GrepOpts, i32> {
     Ok(o)
 }
 
-fn display_rel(fp: &Path, base_path: &Path) -> String {
+pub(crate) fn display_rel(fp: &Path, base_path: &Path) -> String {
     if base_path.is_file() {
         fp.file_name().unwrap_or(fp.as_os_str()).to_string_lossy().into_owned()
     } else {
