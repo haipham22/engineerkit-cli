@@ -64,7 +64,9 @@ fn folder_search_skips_links_but_not_source_files_named_credentials() {
     std::os::unix::fs::symlink("in", t.join("top")).unwrap();
     for start in ["in", "top"] {
         let (base, mut found) = (t.join(start), Vec::new());
-        collect_search_files(&base, &base, None, &mut found);
+        let mut left_out = Vec::new();
+        collect_search_files(&base, &base, None, &mut found, &mut left_out);
+        assert_eq!(left_out, ["credentials.json"], "named in the answer");
         let names: Vec<String> = found.iter().map(|p| display_rel(p, &base)).collect();
         assert_eq!(names, ["b.txt", "credentials.ts"], "{start}");
     }

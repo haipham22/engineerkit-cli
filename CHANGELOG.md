@@ -3,6 +3,10 @@
 ### 🐛 Bug Fixes
 
 * **cli (`ek grep`, `ek replace`):** a folder-wide search or replace no longer follows symlinks inside the folder, like `grep -r`. A link could lead out of the folder, print a `.env` file or change a file elsewhere. A link given as the path itself is still followed
+* **cli (all file commands):** a path that is a link to a sensitive file such as `.env` is refused like the file itself; only the name of the path used to be checked, so `ek read app.conf` or `ek write app.conf` went through the link. `APPROVED:<path>` still opens it, and `ek rm` removes the link without showing the text of the file it leads to. `.ENV`, `secrets.toml`, `.json`, `.txt`, `.ini` and `.properties` count as sensitive too. A hard link has no name to follow and is not recognised
+* **cli (`ek replace`):** a refused path stops the command with an error; it used to be skipped without a word
+* **cli (`ek grep`, `ek replace`):** the answer names the files a folder-wide search or replace left out because they may hold secrets
+* **cli (`ek read`):** the notice of a long file names the lines that are really missing, with the line numbers of the file, and the saved copy holds the whole text. The output was cut twice, so the notice of 1,500 lines said one line was missing
 * **cli (`ek grep`, `ek replace`):** source files with `credentials` in the name, such as `credentials.ts`, are searched and changed too; a rename over a project used to miss them without a word
 
 ## [0.1.19] (2026-12-27)

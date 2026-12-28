@@ -96,14 +96,14 @@ fn effective_range(explicit: Slice, tail: Option<usize>, n: usize) -> Slice {
     }
 }
 
-fn render_line_range(hdr: &str, p_disp: &str, all: &[&str], (s, e): Slice) -> String {
+fn render_line_range(hdr: &str, p_disp: &str, all: &[&str], (s, e): Slice, cap: usize) -> String {
     if all.is_empty() { return format!("{hdr} {p_disp}  (0 lines)"); }
     let (lo, hi) = (s.unwrap_or(1).max(1), e.unwrap_or(all.len()).min(all.len()));
     if lo > all.len() || lo > hi {
         return format!("{hdr} {p_disp}  (lines {lo}..{hi} out of range, total {} lines)", all.len());
     }
     let body: Vec<String> = (lo..=hi).map(|n| format!("{} {}", gutter(n, 4), all[n - 1])).collect();
-    format!("{hdr} {p_disp}  (lines {lo}..{hi} of {})\n{}", all.len(), body.join("\n"))
+    format!("{hdr} {p_disp}  (lines {lo}..{hi} of {})\n{}", all.len(), condense_output(&body.join("\n"), cap, Some((lo, all.len()))))
 }
 
 fn grep_block(content: &str, all: &[&str], fpath: &str, gp: &str, o: &ReadOpts, (s, e): Slice) -> Result<String, i32> {
@@ -115,17 +115,17 @@ fn grep_block(content: &str, all: &[&str], fpath: &str, gp: &str, o: &ReadOpts, 
     filter_in_file_grep(&src, fpath, gp, o.ctx).map_err(|e| { eprintln!("error: {e}"); 1 })
 }
 
-fn render_block(content: &str, fpath: &str, o: &ReadOpts, eff: Slice) -> Result<String, i32> {
+/// Each block is cut on its own, once, so that its notice counts lines of the file and its saved copy is whole.
+fn render_block(content: &str, fpath: &str, o: &ReadOpts, eff: Slice, cap: usize) -> Result<String, i32> {
     if let Some(ref jp) = o.jpath {
-        return select_json_path(content, jp).map_err(|e| { eprintln!("error: {fpath}: {e}"); 1 });
+        return select_json_path(content, jp).map(|v| condense_output(&v, cap, None)).map_err(|e| { eprintln!("error: {fpath}: {e}"); 1 });
     }
-    if o.outline { return Ok(extract_outline(content, fpath)); }
+    if o.outline { return Ok(condense_output(&extract_outline(content, fpath), cap, None)); }
     let all: Vec<&str> = content.lines().collect();
-    if let Some(ref gp) = o.grep_pat { return grep_block(content, &all, fpath, gp, o, eff); }
+    if let Some(ref gp) = o.grep_pat { return grep_block(content, &all, fpath, gp, o, eff).map(|v| condense_output(&v, cap, None)); }
     let (hdr, p_disp) = (badge(B_BLUE, "📖", "READ"), fmt_path(fpath));
-    if eff.0.is_some() || eff.1.is_some() { return Ok(render_line_range(&hdr, &p_disp, &all, eff)); }
-    let cap = if o.files.len() > 1 { (TARGETED_MAX_OUT / o.files.len()).max(1200) } else { o.max_c.unwrap_or(if o.raw_mode { RAW_MAX_OUT } else { DEFAULT_MAX_OUT }) };
-    Ok(format!("{hdr} {p_disp}  ({} lines)\n{}", all.len(), condense_output(content, cap, Some(&all))))
+    if eff.0.is_some() || eff.1.is_some() { return Ok(render_line_range(&hdr, &p_disp, &all, eff, cap)); }
+    Ok(format!("{hdr} {p_disp}  ({} lines)\n{}", all.len(), condense_output(content, cap, Some((1, all.len())))))
 }
 
 /// Resolves `--def` to one definition's line range; ambiguity lists the candidates instead of guessing.
@@ -142,8 +142,11 @@ fn def_range(fpath: &str, content: &str, q: &str) -> Result<Slice, String> {
     }
 }
 
-/// Reads and renders one file argument; returns (block, raw byte count, was sliced).
-fn read_one(f_arg: &str, o: &ReadOpts) -> Result<(String, usize, bool), i32> {
+/// What one file argument asks for: its path, text and line range.
+#[derive(Debug)]
+struct Loaded { path: String, content: String, eff: Slice }
+
+fn load_one(f_arg: &str, o: &ReadOpts) -> Result<Loaded, i32> {
     let (fpath_raw, inline_s, inline_e, inline_tail) = parse_file_slice(f_arg);
     let fpath = check_cli_privacy(&fpath_raw).map_err(|m| { eprintln!("error: {m}"); 2 })?;
     let res = if is_archive_path(fpath) { read_archive_text(fpath, o.entry.as_deref()) } else { fs::read_to_string(fpath).map_err(|e| e.to_string()) };
@@ -153,24 +156,24 @@ fn read_one(f_arg: &str, o: &ReadOpts) -> Result<(String, usize, bool), i32> {
         None => (o.s_line.or(inline_s), o.e_line.or(inline_e)),
     };
     let eff = effective_range(explicit, inline_tail.or(o.tail_n), content.lines().count());
-    let block = render_block(&content, fpath, o, eff)?;
-    Ok((block, content.len(), eff.0.is_some() || eff.1.is_some()))
+    Ok(Loaded { path: fpath.to_string(), content, eff })
 }
 
 pub fn run_cli_read(args: &[String]) -> i32 {
     let t0 = Instant::now();
     let o = match parse_read_args(args) { Ok(o) => o, Err(code) => return code };
     if o.files.is_empty() { eprintln!("error: ek read requires at least one <file>"); return 2; }
-    let (multi, mut any_sliced, mut rendered_blocks, mut total_raw) = (o.files.len() > 1, false, Vec::new(), 0usize);
-    for f_arg in &o.files {
-        let (block, raw_len, sliced) = match read_one(f_arg, &o) { Ok(v) => v, Err(code) => return code };
-        total_raw += raw_len;
-        any_sliced |= sliced;
-        rendered_blocks.push(block);
-    }
+    let loaded: Vec<Loaded> = match o.files.iter().map(|f| load_one(f, &o)).collect() { Ok(v) => v, Err(code) => return code };
+    let multi = loaded.len() > 1;
+    let any_sliced = loaded.iter().any(|l| l.eff.0.is_some() || l.eff.1.is_some());
+    let total_raw = loaded.iter().map(|l| l.content.len()).sum();
     let targeted = multi || o.outline || any_sliced || o.grep_pat.is_some() || o.jpath.is_some();
     let cap = o.max_c.unwrap_or(if o.raw_mode { RAW_MAX_OUT } else if targeted { TARGETED_MAX_OUT } else { DEFAULT_MAX_OUT });
-    let out = condense_output(&rendered_blocks.join("\n---\n"), cap, None);
+    let render = |each: usize| loaded.iter().map(|l| render_block(&l.content, &l.path, &o, l.eff, each)).collect::<Result<Vec<_>, i32>>().map(|b| b.join("\n---\n"));
+    let mut out = match render(if multi { usize::MAX } else { cap }) { Ok(v) => v, Err(code) => return code };
+    if multi && out.len() > cap {
+        out = match render((cap / loaded.len()).max(600)) { Ok(v) => v, Err(code) => return code };
+    }
     record_cli_metric(if multi { "read_multiple_files" } else { "read_text_file" }, total_raw, out.len(), t0.elapsed().as_secs_f64() * 1000.0, false, None);
     println!("{out}");
     0

@@ -2,6 +2,7 @@ use crate::cli_diff::{claude_header, render_all_lines, DOT_RED, MINUS_FG};
 use crate::cli_output::{check_cli_privacy, record_cli_metric};
 use crate::cli_patch::fail;
 use crate::cli_style::{consume_display_flag, fmt_bytes, paint, sep_dot, BOLD, DIM, YELLOW};
+use crate::privacy;
 use crate::user_diff;
 use std::env;
 use std::fs;
@@ -104,7 +105,8 @@ fn rm_dir(fpath: &str, p: &Path, recursive: bool, t0: Instant) -> Result<(), i32
 }
 
 fn rm_file(fpath: &str, p: &Path, raw_len: u64, t0: Instant) -> Result<(), i32> {
-    let orig_txt = fs::read_to_string(p).ok();
+    // The receipt shows what was removed: for a link that is the link, not the text of the file it leads to.
+    let orig_txt = if p.is_symlink() { None } else { fs::read_to_string(p).ok() };
     let (n_lines, n_bytes) = orig_txt.as_ref().map(|s| (s.lines().count(), s.len())).unwrap_or((0, raw_len as usize));
     fs::remove_file(p).or_else(|e| fail(1, format!("rm {fpath}: {e}")))?;
     let plural = if n_lines == 1 { "" } else { "s" };
@@ -119,7 +121,9 @@ fn rm_file(fpath: &str, p: &Path, raw_len: u64, t0: Instant) -> Result<(), i32> 
 }
 
 fn rm_target(raw: &str, o: &RmOpts, t0: Instant) -> Result<(), i32> {
-    let fpath = check_cli_privacy(raw).or_else(|m| fail(2, m))?;
+    // Removing a link leaves the file it leads to alone, so only the link's own name counts.
+    let is_link = Path::new(raw).is_symlink() && !privacy::is_privacy_sensitive(raw);
+    let fpath = if is_link { raw } else { check_cli_privacy(raw).or_else(|m| fail(2, m))? };
     let p = Path::new(fpath);
     if is_unsafe_target(fpath, p) { return fail(1, format!("ek rm refuses protected path '{fpath}'")); }
     let Ok(st) = fs::symlink_metadata(p) else {

@@ -67,7 +67,9 @@ fn slice_utf8_bytes(s: &str, max_bytes: usize) -> &str {
     &s[..end]
 }
 
-pub fn condense_output(raw: &str, max_chars: usize, full_file_lines: Option<&[&str]>) -> String {
+/// `numbering` = (number of the first line, lines in the file) when `raw` is a file or a slice of it; without it the
+/// lines are those of the output, and `-s`/`-e` would not lead to them.
+pub fn condense_output(raw: &str, max_chars: usize, numbering: Option<(usize, usize)>) -> String {
     if raw.len() <= max_chars {
         return raw.to_string();
     }
@@ -95,29 +97,26 @@ pub fn condense_output(raw: &str, max_chars: usize, full_file_lines: Option<&[&s
         return raw.to_string();
     }
     let rx = outline_rx();
-    let src = full_file_lines.unwrap_or(&lines);
+    let (first, total) = numbering.unwrap_or((1, lines.len()));
     let mut syms = Vec::new();
-    for (idx, line) in src.iter().enumerate().take(tail_start).skip(head_end) {
+    for (idx, line) in lines.iter().enumerate().take(tail_start).skip(head_end) {
         if rx.is_match(line) && syms.len() < 12 {
             let s: String = line.trim().chars().take(90).collect();
-            syms.push(format!("  L{}: {s}", idx + 1));
+            syms.push(format!("  L{}: {s}", idx + first));
         }
     }
     let tee = write_tee(raw).map(|p| format!("tee: {}", p.display())).unwrap_or_default();
     let sym_block = if syms.is_empty() {
-        String::new()
+        " | ".to_string()
     } else {
         format!(" | omitted symbols:\n{}\n  -> ", syms.join("\n"))
     };
     let dropped = raw.len().saturating_sub(used + t_used);
+    let (lo, hi) = (head_end + first, tail_start + first - 1);
+    let (what, hint) = if numbering.is_some() { ("lines", format!("pass -s {lo}, -e {hi} or -g <pat>")) } else { ("output lines", "narrow the path or pattern".to_string()) };
     format!(
-        "{}\n... [lines {}..{} of {} omitted ({dropped} chars dropped){sym_block}{tee} | pass -s {}, -e {} or -g <pat>] ...\n{}",
+        "{}\n... [{what} {lo}..{hi} of {total} omitted ({dropped} chars dropped){sym_block}{tee} | {hint}] ...\n{}",
         lines[..head_end].join("\n"),
-        head_end + 1,
-        tail_start,
-        lines.len(),
-        head_end + 1,
-        tail_start,
         lines[tail_start..].join("\n")
     )
 }
@@ -149,8 +148,11 @@ pub fn select_json_path(raw: &str, dotted: &str) -> Result<String, String> {
 }
 
 pub fn check_cli_privacy(raw_path: &str) -> Result<&str, String> {
-    if privacy::is_privacy_sensitive(raw_path) && !privacy::has_approval_prefix(raw_path) {
-        return Err(format!("Blocked sensitive file '{raw_path}'. Ask the user for permission first, then re-run with APPROVED:{raw_path}"));
+    if !privacy::has_approval_prefix(raw_path) {
+        if let Some(target) = privacy::sensitive_target(raw_path) {
+            let link = if target == raw_path { String::new() } else { format!(", which '{raw_path}' leads to") };
+            return Err(format!("Blocked sensitive file '{target}'{link}. Ask the user for permission first, then re-run with APPROVED:{raw_path}"));
+        }
     }
     Ok(raw_path.strip_prefix("APPROVED:").unwrap_or(raw_path))
 }

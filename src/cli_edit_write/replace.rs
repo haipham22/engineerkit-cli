@@ -38,13 +38,13 @@ fn parse_args(args: &[String]) -> Result<ReplaceArgs, i32> {
 }
 
 fn is_candidate_file(p: &Path, name: &str, base: &Path, glob_rx: Option<&Regex>) -> bool {
-    if !p.is_file() || has_binary_ext(name) || privacy::is_left_out_of_walks(name) { return false; }
+    if !p.is_file() || has_binary_ext(name) { return false; }
     let Some(grx) = glob_rx else { return true };
     let rel = p.strip_prefix(base).unwrap_or(p).to_string_lossy().replace('\\', "/");
     grx.is_match(name) || grx.is_match(&rel)
 }
 
-fn collect_targets(cur: &Path, base: &Path, glob_rx: Option<&Regex>, out: &mut Vec<PathBuf>) {
+fn collect_targets(cur: &Path, base: &Path, glob_rx: Option<&Regex>, out: &mut Vec<PathBuf>, left_out: &mut Vec<String>) {
     if cur.is_file() { out.push(cur.to_path_buf()); return; }
     let Ok(rd) = fs::read_dir(cur) else { return };
     for e in rd.flatten() {
@@ -52,9 +52,9 @@ fn collect_targets(cur: &Path, base: &Path, glob_rx: Option<&Regex>, out: &mut V
         let Some(name) = p.file_name().and_then(|n| n.to_str()) else { continue };
         if p.is_symlink() { continue; } // it may lead out of the folder
         if p.is_dir() {
-            if !HEAVY_DIRS.contains(&name) { collect_targets(&p, base, glob_rx, out); }
+            if !HEAVY_DIRS.contains(&name) { collect_targets(&p, base, glob_rx, out, left_out); }
         } else if is_candidate_file(&p, name, base, glob_rx) {
-            out.push(p);
+            if privacy::is_left_out_of_walks(name) { left_out.push(name.to_string()); } else { out.push(p); }
         }
     }
 }
@@ -99,13 +99,13 @@ fn replace_all_files(mut a: ReplaceArgs, t0: Instant) -> Result<(), i32> {
     let rx = build_regex(&p_str, a.use_rx)?;
     let rep = replacement_for(&r_str, a.use_rx);
     let glob_rx = a.glob.as_deref().and_then(glob_regex);
-    let mut files = Vec::new();
-    for clean in a.paths.iter().filter_map(|raw_p| check_cli_privacy(raw_p).ok()) {
-        let bp = Path::new(clean);
-        collect_targets(bp, bp, glob_rx.as_ref(), &mut files);
+    let (mut files, mut left_out) = (Vec::new(), Vec::new());
+    for raw_p in &a.paths {
+        let bp = Path::new(check_cli_privacy(raw_p).map_err(|m| { eprintln!("error: {m}"); 2 })?);
+        collect_targets(bp, bp, glob_rx.as_ref(), &mut files, &mut left_out);
     }
     let per_file: Vec<(String, usize)> = files.iter().filter_map(|fp| replace_in_file(fp, &rx, &rep, a.dry_run)).collect();
-    let receipt = render_receipt(&p_str, &r_str, a.dry_run, &per_file);
+    let receipt = render_receipt(&p_str, &r_str, a.dry_run, &per_file) + &privacy::left_out_note(&left_out);
     record_cli_metric("replace_in_files", 0, receipt.len(), t0.elapsed().as_secs_f64() * 1000.0, false, None);
     println!("{receipt}");
     Ok(())

@@ -67,11 +67,11 @@ fn filter_in_file_grep_plain_and_colored() {
 fn render_line_range_bounds() {
     let _t = TestEnv::new("read-range");
     let all = ["l1", "l2", "l3"];
-    assert_eq!(render_line_range("READ", "f", &[], (Some(1), None)), "READ f  (0 lines)");
-    assert_eq!(render_line_range("READ", "f", &all, (Some(5), None)), "READ f  (lines 5..3 out of range, total 3 lines)");
-    assert_eq!(render_line_range("READ", "f", &all, (Some(3), Some(2))), "READ f  (lines 3..2 out of range, total 3 lines)");
-    assert_eq!(render_line_range("READ", "f", &all, (Some(0), Some(9))), "READ f  (lines 1..3 of 3)\n   1: l1\n   2: l2\n   3: l3");
-    assert_eq!(render_line_range("READ", "f", &all, (None, Some(1))), "READ f  (lines 1..1 of 3)\n   1: l1");
+    assert_eq!(render_line_range("READ", "f", &[], (Some(1), None), 5000), "READ f  (0 lines)");
+    assert_eq!(render_line_range("READ", "f", &all, (Some(5), None), 5000), "READ f  (lines 5..3 out of range, total 3 lines)");
+    assert_eq!(render_line_range("READ", "f", &all, (Some(3), Some(2)), 5000), "READ f  (lines 3..2 out of range, total 3 lines)");
+    assert_eq!(render_line_range("READ", "f", &all, (Some(0), Some(9)), 5000), "READ f  (lines 1..3 of 3)\n   1: l1\n   2: l2\n   3: l3");
+    assert_eq!(render_line_range("READ", "f", &all, (None, Some(1)), 5000), "READ f  (lines 1..1 of 3)\n   1: l1");
 }
 
 #[test]
@@ -80,22 +80,22 @@ fn render_block_modes() {
     let content = "fn a() {}\nx\nfn b() {}\ny";
     let mut o = opts();
     o.files = vec!["f.rs".into()];
-    assert_eq!(render_block(content, "f.rs", &o, (None, None)).unwrap(), format!("READ f.rs  (4 lines)\n{content}"));
-    assert_eq!(render_block(content, "f.rs", &o, (Some(2), Some(3))).unwrap(), "READ f.rs  (lines 2..3 of 4)\n   2: x\n   3: fn b() {}");
+    assert_eq!(render_block(content, "f.rs", &o, (None, None), 5000).unwrap(), format!("READ f.rs  (4 lines)\n{content}"));
+    assert_eq!(render_block(content, "f.rs", &o, (Some(2), Some(3)), 5000).unwrap(), "READ f.rs  (lines 2..3 of 4)\n   2: x\n   3: fn b() {}");
     o.outline = true;
-    assert!(render_block(content, "f.rs", &o, (None, None)).unwrap().contains("(outline, 2 symbols in 4 lines)"));
+    assert!(render_block(content, "f.rs", &o, (None, None), 5000).unwrap().contains("(outline, 2 symbols in 4 lines)"));
     o.outline = false;
     o.grep_pat = Some("fn".into());
-    assert!(render_block(content, "f.rs", &o, (None, None)).unwrap().contains("2 of 4 lines matched"));
+    assert!(render_block(content, "f.rs", &o, (None, None), 5000).unwrap().contains("2 of 4 lines matched"));
     // grep inside a range only searches that slice
-    assert!(render_block(content, "f.rs", &o, (Some(2), Some(3))).unwrap().contains("1 of 2 lines matched"));
-    assert!(render_block(content, "f.rs", &o, (Some(9), None)).unwrap().contains("0 of 0 lines matched"));
+    assert!(render_block(content, "f.rs", &o, (Some(2), Some(3)), 5000).unwrap().contains("1 of 2 lines matched"));
+    assert!(render_block(content, "f.rs", &o, (Some(9), None), 5000).unwrap().contains("0 of 0 lines matched"));
     o.grep_pat = Some("(".into());
-    assert_eq!(render_block(content, "f.rs", &o, (None, None)).err(), Some(1));
+    assert_eq!(render_block(content, "f.rs", &o, (None, None), 5000).err(), Some(1));
     o.grep_pat = None;
     o.jpath = Some("k".into());
-    assert_eq!(render_block("{\"k\": \"v\"}", "f.json", &o, (None, None)).unwrap(), "v");
-    assert_eq!(render_block("nope", "f.json", &o, (None, None)).err(), Some(1));
+    assert_eq!(render_block("{\"k\": \"v\"}", "f.json", &o, (None, None), 5000).unwrap(), "v");
+    assert_eq!(render_block("nope", "f.json", &o, (None, None), 5000).err(), Some(1));
 }
 
 #[test]
@@ -104,16 +104,10 @@ fn render_block_caps_by_mode() {
     let content: String = (0..2000).map(|i| format!("line {i:05} padding padding\n")).collect();
     let mut o = opts();
     o.files = vec!["a".into()];
-    let default = render_block(&content, "a", &o, (None, None)).unwrap();
-    assert!(default.len() < DEFAULT_MAX_OUT + 600, "default cap applied: {}", default.len());
-    o.raw_mode = true;
-    let raw = render_block(&content, "a", &o, (None, None)).unwrap();
-    assert!(raw.len() > DEFAULT_MAX_OUT * 2 && raw.len() < RAW_MAX_OUT + 600);
-    o.max_c = Some(500);
-    assert!(render_block(&content, "a", &o, (None, None)).unwrap().len() < 1200);
-    o.files = vec!["a".into(), "b".into(), "c".into(), "d".into(), "e".into(), "f".into(), "g".into(), "h".into()];
-    let multi = render_block(&content, "a", &o, (None, None)).unwrap();
-    assert!(multi.len() < 1200 + 600, "multi-file floor cap of 1200: {}", multi.len());
+    for cap in [500, DEFAULT_MAX_OUT, RAW_MAX_OUT] {
+        let block = render_block(&content, "a", &o, (None, None), cap).unwrap();
+        assert!(block.len() > cap / 2 && block.len() < cap + 700, "{cap}: {}", block.len());
+    }
 }
 
 #[test]
@@ -138,22 +132,19 @@ fn read_archive_text_tar_and_zip() {
 }
 
 #[test]
-fn read_one_handles_paths_ranges_and_errors() {
+fn load_one_handles_paths_ranges_and_errors() {
     let t = TestEnv::new("read-one");
     let f = t.write("x.txt", "a\nb\nc\nd\n");
     let o = opts();
-    let (blk, n, sliced) = read_one(&f, &o).unwrap();
-    assert!(blk.ends_with("(4 lines)\na\nb\nc\nd\n"), "{blk}");
-    assert_eq!((n, sliced), (8, false));
-    let (blk, _, sliced) = read_one(&format!("{f}:-2"), &o).unwrap();
-    assert!(sliced && blk.ends_with("(lines 3..4 of 4)\n   3: c\n   4: d"), "{blk}");
-    let (blk, _, _) = read_one(&format!("{f}:2-2"), &o).unwrap();
-    assert!(blk.ends_with("   2: b"));
-    assert_eq!(read_one(&t.path("nope.txt").to_string_lossy(), &o).err(), Some(1));
-    assert_eq!(read_one(".env", &o).err(), Some(2));
+    let whole = load_one(&f, &o).unwrap();
+    assert_eq!((whole.content.as_str(), whole.eff), ("a\nb\nc\nd\n", (None, None)));
+    assert_eq!(load_one(&format!("{f}:-2"), &o).unwrap().eff, (Some(3), Some(4)));
+    assert_eq!(load_one(&format!("{f}:2-2"), &o).unwrap().eff, (Some(2), Some(2)));
+    assert_eq!(load_one(&t.path("nope.txt").to_string_lossy(), &o).err(), Some(1));
+    assert_eq!(load_one(".env", &o).err(), Some(2));
     let tar = t.path("bad.tar.gz").to_string_lossy().into_owned();
     std::fs::write(&tar, "not an archive").unwrap();
-    assert_eq!(read_one(&tar, &o).err(), Some(1), "broken archive -> error");
+    assert_eq!(load_one(&tar, &o).err(), Some(1), "broken archive -> error");
 }
 
 #[test]
@@ -170,4 +161,22 @@ fn run_cli_read_end_to_end() {
     assert_eq!(run_cli_read(&sv(&[&a, "--raw"])), 0);
     assert_eq!(run_cli_read(&sv(&[&a, "-g", "alp"])), 0);
     assert_eq!(run_cli_read(&sv(&[&a, &t.path("missing").to_string_lossy()])), 1);
+}
+
+#[test]
+fn a_long_file_is_cut_once_with_its_own_line_numbers_and_a_whole_copy() {
+    let t = TestEnv::new("read-cut");
+    let text: String = (1..=1500).map(|i| format!("row {i:04} {}\n", "x".repeat(80))).collect();
+    let f = t.write("big.log", &text);
+    let block = |s: Slice, cap| render_block(&text, &f, &ReadOpts::default(), s, cap).unwrap();
+    let whole = block((None, None), DEFAULT_MAX_OUT);
+    assert_eq!(whole.matches(" omitted (").count(), 1);
+    let notice = whole.lines().find(|l| l.contains(" omitted (")).unwrap();
+    let last = whole.lines().take_while(|l| !l.contains(" omitted (")).last().unwrap();
+    let first_missing: usize = last[4..8].parse::<usize>().unwrap() + 1;
+    assert!(notice.starts_with(&format!("... [lines {first_missing}..")) && notice.contains(" of 1500 omitted"), "{notice}");
+    let copy = notice.split("tee: ").nth(1).unwrap().split(" |").next().unwrap();
+    assert_eq!(fs::read_to_string(copy).unwrap(), text);
+    let slice = block((Some(1001), Some(1400)), DEFAULT_MAX_OUT);
+    assert!(slice.contains("... [lines 10") && slice.contains(" of 1500 omitted"), "{slice}");
 }

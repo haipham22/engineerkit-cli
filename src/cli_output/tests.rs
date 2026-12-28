@@ -104,11 +104,9 @@ fn condense_output_head_tail_with_omitted_symbols() {
     assert!(out.contains("omitted symbols:\n  L30: fn hidden_symbol() {"), "{out}");
     assert!(out.contains(" of 60 omitted ("));
     assert!(out.contains(&format!("tee: {}", t.path("tee").display())));
-    // symbols are looked up in the full-file lines when provided
-    let full: Vec<&str> = (0..60).map(|i| if i == 20 { "struct FromFull;" } else { "x" }).collect();
-    let out2 = condense_output(&raw, 300, Some(&full));
-    assert!(out2.contains("L21: struct FromFull;"), "{out2}");
-    assert!(!out2.contains("hidden_symbol"));
+    // a slice keeps the line numbers of its file
+    let out2 = condense_output(&raw, 300, Some((101, 500)));
+    assert!(out2.contains("L130: fn hidden_symbol()") && out2.contains(" of 500 omitted (") && out2.contains("| pass -s 1"), "{out2}");
 }
 
 #[test]
@@ -117,7 +115,7 @@ fn condense_output_without_symbols_and_full_cover() {
     let raw: String = (1..=60).map(|i| format!("row {i:03}")).collect::<Vec<_>>().join("\n");
     let out = condense_output(&raw, 200, None);
     assert!(!out.contains("omitted symbols"));
-    assert!(out.contains("| pass -s "));
+    assert!(out.contains("... [output lines ") && out.contains("| narrow the path or pattern]"), "{out}");
     // head budget too small for line 1 but the tail covers every other line: nothing omitted -> raw returned
     let raw2 = format!("{}\n{}", "h".repeat(80), ["ab"; 8].join("\n"));
     assert_eq!(condense_output(&raw2, 100, None), raw2);
@@ -164,4 +162,20 @@ fn record_cli_metric_appends_row() {
     assert_eq!(rows[1]["saved_chars"], 0);
     assert_eq!(rows[1]["is_error"], true);
     assert!(rows[1].get("input_lines").is_none());
+}
+
+#[test]
+fn check_cli_privacy_looks_at_the_file_a_link_leads_to() {
+    use std::os::unix::fs::symlink;
+    let t = crate::tests::TempDir::new("privacy-links");
+    for name in [".env", ".ENV.local", "plain.txt", "credentials-lab/app/a.txt"] { t.write(name, "x"); }
+    for (target, link) in [(".env", "app.conf"), ("app.conf", "twice"), (".ENV.local", "upper"), (".env.new", "not-there-yet"), (".env", "x.example"),
+                           ("plain.txt", "fine"), ("credentials-lab/app/a.txt", "deep")] { symlink(target, t.join(link)).unwrap(); }
+    for name in ["app.conf", "twice", "upper", "not-there-yet", "x.example"] {
+        let path = t.join(name).to_string_lossy().into_owned();
+        let err = check_cli_privacy(&path).unwrap_err();
+        assert!(err.contains("leads to") && err.contains(&format!("APPROVED:{path}")), "{err}");
+        assert_eq!(check_cli_privacy(&format!("APPROVED:{path}")), Ok(path.as_str()));
+    }
+    for name in ["fine", "deep", "missing.txt", "plain.txt"] { assert!(check_cli_privacy(&t.join(name).to_string_lossy()).is_ok(), "{name}"); }
 }

@@ -20,7 +20,7 @@ fn safe_template_files() {
 #[test]
 fn privacy_sensitive_paths() {
     for p in [".env", ".env.local", "app/prod.env", "a/.env.dev", "Credentials.json", "secrets.yaml", "secret.yml",
-              "tls/server.pem", "my.key", "~/.ssh/id_rsa.pub", "id_ed25519", "APPROVED:.env", "%2Eenv", "dir\\.env"] {
+              "tls/server.pem", "my.key", "~/.ssh/id_rsa.pub", "id_ed25519", "APPROVED:.env", "%2Eenv", "dir\\.env", ".ENV", "secrets.toml", "secrets.json"] {
         assert!(is_privacy_sensitive(p), "{p}");
     }
     for p in ["", "src/main.rs", ".env.example", "environment.ts", "keys.rs"] {

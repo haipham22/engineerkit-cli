@@ -1,4 +1,5 @@
 use regex::Regex;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 const APPROVED_PREFIX: &str = "APPROVED:";
@@ -24,8 +25,9 @@ fn percent_decode(input: &str) -> String {
 fn privacy_regexes() -> &'static [Regex] {
     static PATS: OnceLock<Vec<Regex>> = OnceLock::new();
     PATS.get_or_init(|| {
-        [r"^\.env$", r"^\.env\.", r"\.env$", r"/\.env\.", r"(?i)credentials", r"(?i)secrets?\.ya?ml$", r"\.pem$", r"\.key$", r"id_rsa", r"id_ed25519"]
-            .iter().map(|p| Regex::new(p).unwrap()).collect()
+        // Any case: macOS and Windows disks open .ENV as .env.
+        [r"^\.env$", r"^\.env\.", r"\.env$", r"/\.env\.", r"credentials", r"secrets?\.(?:ya?ml|json|toml|txt|ini|properties)$", r"\.pem$", r"\.key$", r"id_rsa", r"id_ed25519"]
+            .iter().map(|p| Regex::new(&format!("(?i){p}")).unwrap()).collect()
     })
 }
 
@@ -43,6 +45,38 @@ pub fn is_privacy_sensitive(raw_path: &str) -> bool {
     if is_safe_file(&clean) { return false; }
     let base = clean.rsplit('/').next().unwrap_or(&clean);
     privacy_regexes().iter().any(|rx| rx.is_match(base) || rx.is_match(&clean))
+}
+
+/// The file a path really opens, links followed, also when that file does not exist yet.
+fn real_path(path: &str) -> PathBuf {
+    let mut real = PathBuf::from(path);
+    for _ in 0..40 {
+        if let Ok(found) = real.canonicalize() { return found; }
+        let Ok(target) = real.read_link() else { break };
+        real = real.parent().unwrap_or(Path::new("")).join(target);
+    }
+    real
+}
+
+/// The sensitive name behind a path: its own, or that of the file its links lead to.
+pub fn sensitive_target(raw_path: &str) -> Option<String> {
+    if raw_path.is_empty() { return None; }
+    if is_privacy_sensitive(raw_path) { return Some(raw_path.to_string()); }
+    let real = real_path(raw_path.strip_prefix(APPROVED_PREFIX).unwrap_or(raw_path));
+    // Folders above the project say nothing about the file, e.g. a project kept in `credentials-service/`.
+    let cwd = std::env::current_dir().and_then(|d| d.canonicalize()).unwrap_or_default();
+    let name = match real.strip_prefix(&cwd) {
+        Ok(inside) => inside.to_path_buf(),
+        Err(_) => { let parts: Vec<_> = real.components().rev().take(2).collect(); parts.into_iter().rev().collect() }
+    };
+    is_privacy_sensitive(&name.to_string_lossy()).then(|| real.to_string_lossy().into_owned())
+}
+
+/// One line naming the files a folder-wide search or replace left out, so that nothing is missed in silence.
+pub fn left_out_note(names: &[String]) -> String {
+    if names.is_empty() { return String::new(); }
+    let more = if names.len() > 5 { format!(" and {} more", names.len() - 5) } else { String::new() };
+    format!("\n(left out, may hold secrets: {}{more})", names[..names.len().min(5)].join(", "))
 }
 
 /// Files a folder-wide search or replace leaves out: sensitive ones, but not source code such as `credentials.ts`,

@@ -14,7 +14,7 @@ const MAX_SCAN_FILE_BYTES: u64 = 2 * 1024 * 1024;
 struct GrepOpts { pat: Option<String>, scope_dir: String, glob_pat: Option<String>, ctx: usize, files_only: bool, fixed: bool, icase: bool, scope: bool, max_c: usize, max_count: usize }
 
 fn is_scannable_file(p: &Path, name: &str) -> bool {
-    p.is_file() && !has_binary_ext(name) && !privacy::is_left_out_of_walks(name)
+    p.is_file() && !has_binary_ext(name)
         && !p.metadata().map(|m| m.len() > MAX_SCAN_FILE_BYTES).unwrap_or(true)
 }
 
@@ -25,7 +25,7 @@ fn glob_allows(base: &Path, p: &Path, name: &str, glob_rx: Option<&Regex>) -> bo
 }
 
 /// Like `grep -r`: a symlink is followed only when it is the path given, never inside the folder.
-fn collect_search_files(base: &Path, cur: &Path, glob_rx: Option<&Regex>, out: &mut Vec<PathBuf>) {
+fn collect_search_files(base: &Path, cur: &Path, glob_rx: Option<&Regex>, out: &mut Vec<PathBuf>, left_out: &mut Vec<String>) {
     if cur.is_file() { out.push(cur.to_path_buf()); return; }
     let Ok(rd) = fs::read_dir(cur) else { return };
     let mut entries: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|x| x.path())).collect();
@@ -34,9 +34,9 @@ fn collect_search_files(base: &Path, cur: &Path, glob_rx: Option<&Regex>, out: &
         let Some(name) = p.file_name().and_then(|n| n.to_str()) else { continue };
         if p.is_symlink() { continue; }
         if p.is_dir() {
-            if !HEAVY_DIRS.contains(&name) { collect_search_files(base, &p, glob_rx, out); }
+            if !HEAVY_DIRS.contains(&name) { collect_search_files(base, &p, glob_rx, out, left_out); }
         } else if is_scannable_file(&p, name) && glob_allows(base, &p, name, glob_rx) {
-            out.push(p);
+            if privacy::is_left_out_of_walks(name) { left_out.push(display_rel(&p, base)); } else { out.push(p); }
         }
     }
 }
@@ -153,8 +153,8 @@ pub fn run_cli_grep(args: &[String]) -> i32 {
     let glob_rx = o.glob_pat.as_deref().and_then(glob_regex);
     let base_path = Path::new(clean_dir);
     if !base_path.exists() { eprintln!("error: path does not exist: {clean_dir}"); return 1; }
-    let mut files = Vec::new();
-    collect_search_files(base_path, base_path, glob_rx.as_ref(), &mut files);
+    let (mut files, mut left_out) = (Vec::new(), Vec::new());
+    collect_search_files(base_path, base_path, glob_rx.as_ref(), &mut files, &mut left_out);
 
     let mut t = ScanTally::default();
     for fp in &files { scan_file(fp, base_path, &rx, &o, &mut t); }
@@ -165,7 +165,7 @@ pub fn run_cli_grep(args: &[String]) -> i32 {
         let cut = if t.shown < t.match_count { format!(" (showing first {}, raise -m for more)", t.shown) } else { String::new() };
         format!("{hdr} {} match(es) in {} file(s) under {p_disp}{cut}\n{}", paint(GREEN, &t.match_count.to_string()), t.file_hits, t.out_lines.join("\n"))
     };
-    let out = condense_output(&body, o.max_c, None);
+    let out = condense_output(&body, o.max_c, None) + &privacy::left_out_note(&left_out);
     record_cli_metric("grep_files", t.raw_scanned, out.len(), t0.elapsed().as_secs_f64() * 1000.0, false, None);
     println!("{out}");
     0

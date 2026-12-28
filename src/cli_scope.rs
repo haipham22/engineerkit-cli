@@ -1,5 +1,5 @@
 use crate::cli_grep::render_scopes;
-use crate::privacy::is_privacy_sensitive;
+use crate::privacy::sensitive_target;
 use std::fs;
 use std::path::Path;
 
@@ -17,7 +17,7 @@ fn parse_target(arg: &str) -> Option<(&str, Vec<usize>)> {
 /// Unreadable, oversized and sensitive files are skipped: callers pass whole search results.
 fn scopes_of(path: &str, rows: &[usize], out: &mut Vec<String>) {
     let p = Path::new(path);
-    if is_privacy_sensitive(path) || p.metadata().map_or(true, |m| m.len() > MAX_FILE_BYTES) { return; }
+    if sensitive_target(path).is_some() || p.metadata().map_or(true, |m| m.len() > MAX_FILE_BYTES) { return; }
     let Ok(text) = fs::read_to_string(p) else { return };
     let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
     render_scopes(name, &text, path, rows, out);
