@@ -26,14 +26,16 @@ fn privacy_regexes() -> &'static [Regex] {
     static PATS: OnceLock<Vec<Regex>> = OnceLock::new();
     PATS.get_or_init(|| {
         // Any case: macOS and Windows disks open .ENV as .env.
-        [r"^\.env$", r"^\.env\.", r"\.env$", r"/\.env\.", r"credentials", r"secrets?\.(?:[\w-]+\.)*(?:ya?ml|json|toml|txt|ini|properties|conf|cfg|xml|tf|tfvars|bak|old|orig)$", r"\.pem$", r"\.key$", r"id_rsa", r"id_ed25519"]
+        [r"^\.env$", r"^\.env\.", r"\.env$", r"/\.env\.", r"credentials", r"secrets?\.(?:[\w-]+\.)*(?:ya?ml|json|toml|txt|ini|properties|conf|cfg|xml|tf|tfvars|bak|old|orig)$", r"\.pem$", r"\.key$", r"id_rsa", r"id_ed25519", r"(?:^|[^a-z0-9])id_(?:ec)?dsa"]
             .iter().map(|p| Regex::new(&format!("(?i){p}")).unwrap()).collect()
     })
 }
 
 fn is_safe_file(clean_path: &str) -> bool {
     let base = clean_path.rsplit('/').next().unwrap_or(clean_path).to_ascii_lowercase();
+    static INNER: OnceLock<Regex> = OnceLock::new();
     base.ends_with(".example") || base.ends_with(".sample") || base.ends_with(".template")
+        || INNER.get_or_init(|| Regex::new(r"(?:credentials|secrets?)\.(?:example|sample|template|schema|i18n)\.(?:ya?ml|json|toml|txt|ini|properties|conf|cfg|xml|tf|tfvars)$").unwrap()).is_match(&base)
 }
 
 /// A guide about credentials is prose; a file called just `credentials.md` may hold them. The kit's hook exempts the same names.
@@ -69,13 +71,13 @@ fn real_path(path: &str) -> PathBuf {
     real
 }
 
-/// The part of a full path that says something about the file: inside the working folder what lies below it, elsewhere
-/// all but folders such as `credentials-service/`, which are projects; `credentials/` and `aws-credentials/` stay.
+/// The part of a full path that says something about the file: folders above the working folder or the file's own
+/// repository do not, so a project kept in `credentials-service/` is no secret.
 fn telling_part(full: &Path) -> String {
     let cwd = std::env::current_dir().and_then(|d| d.canonicalize()).unwrap_or_default();
     if let Ok(inside) = full.strip_prefix(&cwd) { return inside.to_string_lossy().into_owned(); }
-    static PROJECT: OnceLock<Regex> = OnceLock::new();
-    PROJECT.get_or_init(|| Regex::new(r"(?i)[^/]*credentials[^/]+/").unwrap()).replace_all(&full.to_string_lossy(), "").into_owned()
+    let repo = full.ancestors().skip(1).find(|dir| dir.join(".git").exists());
+    repo.and_then(|dir| full.strip_prefix(dir).ok()).unwrap_or(full).to_string_lossy().into_owned()
 }
 
 /// The sensitive name behind a path: its own, or that of the file its links lead to.

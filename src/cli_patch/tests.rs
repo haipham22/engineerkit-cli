@@ -122,3 +122,12 @@ fn run_cli_patch_end_to_end() {
     assert_eq!(run_cli_patch(&sv(&[&f, "--start", "absent", "--text", ""])), 1);
     assert_eq!(run_cli_patch(&sv(&["--help"])), 0);
 }
+
+#[test]
+fn a_patch_keeps_every_other_byte_or_changes_nothing() {
+    let run = |orig: &str, text: &str| resolve_blocks(orig, &[spec("dev", None, None, text)]).map(|(b, _, _)| apply_blocks(orig, b));
+    for (orig, want) in [("a\r\ndev\r\nb\r\n", "a\r\nx\r\ny\r\nb\r\n"), ("a\r\ndev", "a\r\nx\r\ny"), ("a\ndev\r\nb\n", "a\nx\r\ny\r\nb\n"), ("a\rb\ndev\n", "a\rb\nx\ny\n")] {
+        assert_eq!(run(orig, "x\ny\n").unwrap(), want, "{orig:?}");
+    }
+    for orig in ["a\rdev\rb\r", "a\n10%\r50%\rdev\nb\n"] { assert_eq!(run(orig, "x"), Err(1), "{orig:?}"); }
+}

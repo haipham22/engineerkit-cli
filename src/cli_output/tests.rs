@@ -168,7 +168,7 @@ fn record_cli_metric_appends_row() {
 fn check_cli_privacy_looks_at_the_file_a_link_leads_to() {
     use std::os::unix::fs::symlink;
     let t = crate::tests::TempDir::new("privacy-links");
-    for name in [".env", ".ENV.local", "plain.txt", "credentials-lab/app/a.txt"] { t.write(name, "x"); }
+    for name in [".env", ".ENV.local", "plain.txt", "credentials-lab/.git/HEAD", "credentials-lab/app/a.txt"] { t.write(name, "x"); }
     for (target, link) in [(".env", "app.conf"), ("app.conf", "twice"), (".ENV.local", "upper"), (".env.new", "not-there-yet"), (".env", "x.example"),
                            ("plain.txt", "fine"), ("credentials-lab/app/a.txt", "deep")] { symlink(target, t.join(link)).unwrap(); }
     for name in ["app.conf", "twice", "upper", "not-there-yet", "x.example"] {
@@ -178,4 +178,14 @@ fn check_cli_privacy_looks_at_the_file_a_link_leads_to() {
         assert_eq!(check_cli_privacy(&format!("APPROVED:{path}")), Ok(path.as_str()));
     }
     for name in ["fine", "deep", "missing.txt", "plain.txt"] { assert!(check_cli_privacy(&t.join(name).to_string_lossy()).is_ok(), "{name}"); }
+}
+
+#[test]
+fn a_file_really_called_approved_is_opened_as_it_is_named() {
+    let (t, mut env) = (crate::tests::TempDir::new("approved-name"), crate::tests::EnvGuard::new());
+    for name in ["APPROVED: minutes.md", "APPROVED:prod.env"] { t.write(name, "x"); }
+    env.chdir(t.path());
+    assert_eq!(check_cli_privacy("APPROVED: minutes.md"), Ok("APPROVED: minutes.md"));
+    assert!(check_cli_privacy("APPROVED:prod.env").is_err(), "the name of the file is no approval");
+    assert_eq!(check_cli_privacy("APPROVED:.env"), Ok(".env"));
 }

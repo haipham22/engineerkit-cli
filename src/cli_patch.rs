@@ -129,11 +129,18 @@ fn resolve_spec(refs: &[&str], sp: &PatchSpec) -> Result<(usize, usize), String>
 /// Resolved blocks sorted bottom-up, plus (replaced input lines, added lines).
 type Resolved<'a> = (Vec<(usize, usize, &'a str)>, usize, usize);
 
+fn split_lines(text: &str) -> Vec<&str> {
+    if text.is_empty() { Vec::new() } else { text.strip_suffix('\n').unwrap_or(text).split('\n').collect() }
+}
+
 fn resolve_blocks<'a>(orig: &str, specs: &'a [PatchSpec]) -> Result<Resolved<'a>, i32> {
-    let refs: Vec<&str> = orig.lines().collect();
+    let refs = split_lines(orig);
     let (mut blocks, mut input_lines, mut added_l) = (Vec::new(), 0usize, 0usize);
     for sp in specs {
         let (s_idx, e_idx) = resolve_spec(&refs, sp).or_else(|e| fail(1, e))?;
+        if let Some(n) = (s_idx..=e_idx).find(|&n| refs[n].trim_end_matches('\r').contains('\r')) {
+            return fail(1, format!("nothing was changed: line {} holds a carriage return (old Mac line ends?), so a patch would remove text around the anchor; use ek edit --old '<text>' --new '<text>'", n + 1));
+        }
         input_lines += e_idx - s_idx + 1;
         added_l += sp.new_text.lines().count();
         blocks.push((s_idx, e_idx, sp.new_text.as_str()));
@@ -144,13 +151,17 @@ fn resolve_blocks<'a>(orig: &str, specs: &'a [PatchSpec]) -> Result<Resolved<'a>
 }
 
 fn apply_blocks(orig: &str, blocks: Vec<(usize, usize, &str)>) -> String {
-    let mut lines: Vec<String> = orig.lines().map(String::from).collect();
+    let breaks = orig.matches('\n').count();
+    let crlf = breaks > 0 && orig.matches("\r\n").count() == breaks;
+    let text = if crlf { orig.replace("\r\n", "\n") } else { orig.to_string() };
+    let mut lines: Vec<String> = split_lines(&text).into_iter().map(String::from).collect();
     for (s_idx, e_idx, new_t) in blocks {
-        lines.splice(s_idx..=e_idx, new_t.lines().map(String::from));
+        let own_end = if lines[e_idx].ends_with('\r') { "\r" } else { "" }; // only where the file mixes line ends
+        lines.splice(s_idx..=e_idx, new_t.lines().map(|l| format!("{l}{own_end}")));
     }
     let mut updated = lines.join("\n");
     if orig.ends_with('\n') && !updated.is_empty() { updated.push('\n'); }
-    updated
+    if crlf { updated.replace('\n', "\r\n") } else { updated }
 }
 
 fn patch_file(a: PatchArgs, t0: Instant) -> Result<(), i32> {

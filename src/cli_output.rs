@@ -148,6 +148,10 @@ pub fn select_json_path(raw: &str, dotted: &str) -> Result<String, String> {
 }
 
 pub fn check_cli_privacy(raw_path: &str) -> Result<&str, String> {
+    // A file can really be called `APPROVED: minutes.md`; then the word is no approval.
+    if privacy::has_approval_prefix(raw_path) && std::path::Path::new(raw_path).exists() {
+        return check_cli_privacy(&format!("./{raw_path}")).map(|_| raw_path);
+    }
     if !privacy::has_approval_prefix(raw_path) {
         if let Some(target) = privacy::sensitive_target(raw_path) {
             let link = if target == raw_path { String::new() } else { format!(", which '{raw_path}' leads to") };
