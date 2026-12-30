@@ -9,6 +9,7 @@
 * **cli (`ek read`):** the notice of a long file names the lines that are really missing, with the line numbers of the file, and the saved copy holds the whole text. The output was cut twice, so the notice of 1,500 lines said one line was missing
 * **cli (`ek grep`, `ek replace`):** source files with `credentials` in the name, such as `credentials.ts`, are searched and changed too; a rename over a project used to miss them without a word
 * **cli (all file commands):** guides such as `docs/credentials-guide.md`, examples such as `secrets.example.yaml` and files of a repository kept in a folder such as `credentials-service/` are no longer taken for secrets; SSH keys named `id_ecdsa` and `id_dsa`, `secrets.local.toml`, `secrets.prod.json`, `secrets.conf`, `.xml`, `.tf` and backups such as `secrets.toml.bak` are
+* **cli (all file commands):** inside a repository its own folder names count wherever the command runs, so `ek read db.txt` in `credentials/` is refused like `ek read credentials/db.txt`
 * **cli (`ek patch`):** a patch no longer deletes the rest of a file with old Mac line ends (`\r`), or the text before a `\r` inside a line: it is refused and names `ek edit`. Windows and mixed line ends are kept
 * **cli (all file commands):** a file whose name starts with `APPROVED:` is opened under that name when it exists
 * **cli (`ek read`):** a text file with an archive name, such as a Git LFS pointer called `data.zip`, is shown as text

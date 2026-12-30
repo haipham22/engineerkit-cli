@@ -71,13 +71,15 @@ fn real_path(path: &str) -> PathBuf {
     real
 }
 
-/// The part of a full path that says something about the file: folders above the working folder or the file's own
-/// repository do not, so a project kept in `credentials-service/` is no secret.
+fn repo_of(path: &Path) -> Option<&Path> { path.ancestors().find(|dir| dir.join(".git").exists()) }
+
+/// The part of a full path that says something about the file: folders above the repository it shares with the working
+/// folder, above the working folder or above its own repository do not, so a project kept in `credentials-service/` is no secret.
 fn telling_part(full: &Path) -> String {
     let cwd = std::env::current_dir().and_then(|d| d.canonicalize()).unwrap_or_default();
-    if let Ok(inside) = full.strip_prefix(&cwd) { return inside.to_string_lossy().into_owned(); }
-    let repo = full.ancestors().skip(1).find(|dir| dir.join(".git").exists());
-    repo.and_then(|dir| full.strip_prefix(dir).ok()).unwrap_or(full).to_string_lossy().into_owned()
+    let repo = repo_of(full);
+    let home = repo.filter(|r| Some(*r) == repo_of(&cwd)).unwrap_or(&cwd);
+    full.strip_prefix(home).ok().or_else(|| full.strip_prefix(repo?).ok()).unwrap_or(full).to_string_lossy().into_owned()
 }
 
 /// The sensitive name behind a path: its own, or that of the file its links lead to.

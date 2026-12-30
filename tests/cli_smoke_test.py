@@ -222,6 +222,18 @@ def main():
         with open(os.path.join(qdir, "ek-udiff-smoke-1.jsonl"), encoding="utf-8") as fh:
             row = json.loads(fh.read())
         assert "+    a + b + 3" in row["body"], row
+
+        # 7. In a repository its own folders count, wherever the command runs; the name of the repository itself does not
+        repo = os.path.join(tmp, "credentials-app")
+        for folder in (".git", "sub", "credentials"):
+            os.makedirs(os.path.join(repo, folder))
+        for name in ("README.md", "credentials/db.txt"):
+            with open(os.path.join(repo, name), "w", encoding="utf-8") as fh:
+                fh.write("K=1")
+        for folder, args, code in (("credentials", ["read", os.path.join(repo, "credentials/db.txt")], 2), ("credentials", ["read", "db.txt"], 2),
+                                   ("sub", ["read", "../README.md"], 0), ("", ["grep", "K", "."], 0)):
+            p = subprocess.run([BIN, *args], capture_output=True, text=True, timeout=15, env=base_env, cwd=os.path.join(repo, folder))
+            assert p.returncode == code, (folder, args, p.returncode, p.stdout, p.stderr)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     import cli_ls_sort_test
