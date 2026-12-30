@@ -26,7 +26,7 @@ fn privacy_sensitive_paths() {
         assert!(is_privacy_sensitive(p), "{p}");
     }
     for p in ["", "src/main.rs", ".env.example", "environment.ts", "keys.rs", "docs/credentials-guide.md", "notes-Credentials.md", "secrets.test.ts",
-              "secrets.example.yaml", "x/Secrets.Schema.json", "credentials.sample.json", "valid_dsa.py"] {
+              "secrets.example.yaml", "secrets.prod.example.yaml", "x/Secrets.Schema.json", "credentials.sample.json", "valid_dsa.py"] {
         assert!(!is_privacy_sensitive(p), "{p}");
     }
 }

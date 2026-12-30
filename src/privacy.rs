@@ -35,7 +35,7 @@ fn is_safe_file(clean_path: &str) -> bool {
     let base = clean_path.rsplit('/').next().unwrap_or(clean_path).to_ascii_lowercase();
     static INNER: OnceLock<Regex> = OnceLock::new();
     base.ends_with(".example") || base.ends_with(".sample") || base.ends_with(".template")
-        || INNER.get_or_init(|| Regex::new(r"(?:credentials|secrets?)\.(?:example|sample|template|schema|i18n)\.(?:ya?ml|json|toml|txt|ini|properties|conf|cfg|xml|tf|tfvars)$").unwrap()).is_match(&base)
+        || INNER.get_or_init(|| Regex::new(r"(?:credentials|secrets?)\.(?:[\w-]+\.)*(?:example|sample|template|schema|i18n)\.(?:ya?ml|json|toml|txt|ini|properties|conf|cfg|xml|tf|tfvars)$").unwrap()).is_match(&base)
 }
 
 /// A guide about credentials is prose; a file called just `credentials.md` may hold them. The kit's hook exempts the same names.
