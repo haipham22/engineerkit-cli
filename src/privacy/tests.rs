@@ -22,11 +22,13 @@ fn privacy_sensitive_paths() {
     for p in [".env", ".env.local", "app/prod.env", "a/.env.dev", "Credentials.json", "secrets.yaml", "secret.yml",
               "tls/server.pem", "my.key", "~/.ssh/id_rsa.pub", "id_ed25519", "APPROVED:.env", "%2Eenv", "dir\\.env", ".ENV", "secrets.toml", "secrets.json",
               "secrets.local.toml", "secrets.conf", "secrets.toml.bak", "credentials.md", ".credentials.md", "credentials/prod.md.json",
-              "id_ecdsa", "keys/id_dsa", "id_ecdsa_sk", "my_id_ecdsa", "secrets.example.bak", "credentials/a.example.json", ".env.example.local"] {
+              "id_ecdsa", "keys/id_dsa", "id_ecdsa_sk", "my_id_ecdsa", "secrets.example.bak", "credentials/a.example.json", ".env.example.local",
+              "secrets.sh", "cfg/secret.sql", "secrets.prod.csv", "secrets.config", "secrets.jsonc", "secrets.hcl", "secrets.toml.backup", "secrets.d/a.conf", "x/secrets.d/b"] {
         assert!(is_privacy_sensitive(p), "{p}");
     }
     for p in ["", "src/main.rs", ".env.example", "environment.ts", "keys.rs", "docs/credentials-guide.md", "notes-Credentials.md", "secrets.test.ts",
-              "secrets.example.yaml", "secrets.prod.example.yaml", "x/Secrets.Schema.json", "credentials.sample.json", "valid_dsa.py"] {
+              "secrets.example.yaml", "secrets.prod.example.yaml", "x/Secrets.Schema.json", "credentials.sample.json", "valid_dsa.py",
+              "rotate-secrets.sh", "secrets.example.sh", "scripts/create_secret.sql"] {
         assert!(!is_privacy_sensitive(p), "{p}");
     }
 }
@@ -35,6 +37,8 @@ fn privacy_sensitive_paths() {
 fn approval_prefix() {
     assert!(has_approval_prefix("APPROVED:.env"));
     assert!(!has_approval_prefix(".env"));
+    assert!(!has_approval_prefix("APPROVED: new.md"), "a name");
+    assert!(is_privacy_sensitive("APPROVED: .env"));
 }
 
 #[test]

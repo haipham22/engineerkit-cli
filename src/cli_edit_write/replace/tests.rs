@@ -39,7 +39,7 @@ fn collect_targets_filters() {
     let mut names: Vec<String> = all.iter().map(|p| p.strip_prefix(base).unwrap().to_string_lossy().into_owned()).collect();
     names.sort();
     assert_eq!(names, vec!["a.rs", "b.txt", "sub/c.rs"]);
-    let rx = crate::fs_paths::glob_regex("sub/*.rs").unwrap();
+    let rx = Glob::new("sub/*.rs").unwrap();
     let mut only = Vec::new();
     collect_targets(base, base, Some(&rx), &mut only, &mut Vec::new());
     assert_eq!(only, vec![base.join("sub/c.rs")], "glob matched against relative path");
@@ -50,7 +50,7 @@ fn collect_targets_filters() {
     let mut none = Vec::new();
     collect_targets(&base.join("missing"), base, None, &mut none, &mut Vec::new());
     assert!(none.is_empty());
-    assert!(!is_candidate_file(&base.join("sub"), "sub", base, None), "directories are not candidates");
+    assert!(!is_candidate_file(&base.join("sub"), "sub", None), "directories are not candidates");
 }
 
 #[test]
@@ -131,9 +131,12 @@ fn collect_targets_skips_links() {
     let t = TestEnv::new("rep-links");
     t.write("out/a.txt", "x");
     t.write("in/credentials.ts", "x");
+    t.write("in/credentials-prod/db.txt", "x");
     std::os::unix::fs::symlink("../out/a.txt", t.root().join("in/file.txt")).unwrap();
     std::os::unix::fs::symlink("../out", t.root().join("in/dir")).unwrap();
     let (base, mut found) = (t.root().join("in"), Vec::new());
-    collect_targets(&base, &base, None, &mut found, &mut Vec::new());
+    let mut left_out = Vec::new();
+    collect_targets(&base, &base, None, &mut found, &mut left_out);
     assert_eq!(found, [base.join("credentials.ts")]);
+    assert_eq!(left_out, [display_full(&base.join("credentials-prod/db.txt"))]);
 }

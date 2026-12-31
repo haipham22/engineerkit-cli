@@ -158,7 +158,7 @@ pub fn check_cli_privacy(raw_path: &str) -> Result<&str, String> {
             return Err(format!("Blocked sensitive file '{target}'{link}. Ask the user for permission first, then re-run with APPROVED:{raw_path}"));
         }
     }
-    Ok(raw_path.strip_prefix("APPROVED:").unwrap_or(raw_path))
+    Ok(if privacy::has_approval_prefix(raw_path) { &raw_path["APPROVED:".len()..] } else { raw_path })
 }
 
 pub fn record_cli_metric(tool: &str, raw_chars: usize, out_chars: usize, exec_ms: f64, is_err: bool, input_lines: Option<usize>) {

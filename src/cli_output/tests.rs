@@ -186,6 +186,8 @@ fn a_file_really_called_approved_is_opened_as_it_is_named() {
     for name in ["APPROVED: minutes.md", "APPROVED:prod.env"] { t.write(name, "x"); }
     env.chdir(t.path());
     assert_eq!(check_cli_privacy("APPROVED: minutes.md"), Ok("APPROVED: minutes.md"));
+    assert_eq!(check_cli_privacy("APPROVED: new.md"), Ok("APPROVED: new.md"), "also when the file is not there yet");
+    assert!(check_cli_privacy("APPROVED: .env").is_err());
     assert!(check_cli_privacy("APPROVED:prod.env").is_err(), "the name of the file is no approval");
     assert_eq!(check_cli_privacy("APPROVED:.env"), Ok(".env"));
 }

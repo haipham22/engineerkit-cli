@@ -13,23 +13,17 @@ fn archive_and_binary_extensions() {
 }
 
 #[test]
-fn glob_regex_translates_stars_and_escapes() {
-    let deep = glob_regex("src/**").unwrap();
-    assert!(deep.is_match("src/a/b/c.tsx"));
-    assert!(!deep.is_match("lib/a.tsx"));
-    let single = glob_regex("*.rs").unwrap();
-    assert!(single.is_match("main.rs"));
-    assert!(!single.is_match("src/main.rs"), "single star must not cross '/'");
-    let lit = glob_regex("a.b").unwrap();
-    assert!(lit.is_match("a.b"));
-    assert!(!lit.is_match("axb"), "dot is escaped");
-    assert_eq!(glob_regex("").unwrap().as_str(), "^$");
-}
-
-#[test]
-fn glob_regex_folders_and_escaped_brackets() {
-    let any = glob_regex("src/**/*.ts").unwrap();
-    for p in ["src/a.ts", "src/x/y/a.ts"] { assert!(any.is_match(p), "{p}"); }
-    assert!(!any.is_match("lib/src.ts"));
-    assert!(glob_regex(r"\[id\].ts").unwrap().is_match("[id].ts"));
+fn globs_pick_files_as_ripgrep_does() {
+    let files = ["a.ts", "a.test.ts", "notes.md", "src/c.ts", "src/x/d.ts", "[id].ts", "x-1.md"];
+    for (glob, want) in [
+        ("*.{ts,md}", &files[..]), ("{*.ts,*.md}", &files[..]), ("*.{ts,{md,rs}}", &files[..]),
+        ("!*.md", &["a.ts", "a.test.ts", "src/c.ts", "src/x/d.ts", "[id].ts"]), ("[!a]*.md", &["notes.md", "x-1.md"]), ("x[-_][0-9].md", &["x-1.md"]),
+        ("?.ts", &["a.ts", "src/c.ts", "src/x/d.ts"]), ("src/**/*.ts", &["src/c.ts", "src/x/d.ts"]), ("src/**", &["src/c.ts", "src/x/d.ts"]),
+        ("src/*.ts", &["src/c.ts"]), ("/*.md", &["notes.md", "x-1.md"]), ("src/**c.ts", &["src/c.ts"]), (r"\[id\].ts", &["[id].ts"]), ("[]x]-1.md", &["x-1.md"]), ("a.t?", &["a.ts"]),
+    ] {
+        let g = Glob::new(glob).unwrap_or_else(|e| panic!("{e}"));
+        let got: Vec<&str> = files.iter().copied().filter(|f| g.allows(f)).collect();
+        assert_eq!(got, want, "{glob}");
+    }
+    for bad in ["*.{ts", "[a", "a}", "[z-a]"] { assert!(Glob::new(bad).unwrap_err().contains(bad), "{bad}"); }
 }

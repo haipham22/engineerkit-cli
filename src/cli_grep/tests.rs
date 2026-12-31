@@ -26,7 +26,7 @@ fn scan(args: &[&str]) -> Result<ScanTally, i32> {
     let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
     let result = parse_grep_args(&args).map(|o| {
         let (rx, mut t) = (Regex::new("hit").unwrap(), ScanTally::default());
-        for name in ["a.txt", "b.txt"] { scan_file(&dir.join(name), &dir, &rx, &o, &mut t); }
+        for name in ["a.txt", "b.txt"] { scan_file(&dir.join(name), name, &rx, &o, &mut t); }
         t
     });
     fs::remove_dir_all(&dir).unwrap();
@@ -58,7 +58,7 @@ fn max_count_limits_files_with_l_and_rejects_bad_values() {
 #[test]
 fn folder_search_skips_links_but_not_source_files_named_credentials() {
     let t = crate::tests::TempDir::new("grep-links");
-    for name in ["out/a.txt", "in/b.txt", "in/credentials.ts", "in/credentials.json"] { t.write(name, "x"); }
+    for name in ["out/a.txt", "in/b.txt", "in/credentials.ts", "in/credentials.json", "in/credentials-prod/db.txt", "in/credentials-prod/client.ts", "in/secrets.d/a.conf"] { t.write(name, "x"); }
     std::os::unix::fs::symlink("../out/a.txt", t.join("in/file.txt")).unwrap();
     std::os::unix::fs::symlink("../out", t.join("in/dir")).unwrap();
     std::os::unix::fs::symlink("in", t.join("top")).unwrap();
@@ -66,8 +66,9 @@ fn folder_search_skips_links_but_not_source_files_named_credentials() {
         let (base, mut found) = (t.join(start), Vec::new());
         let mut left_out = Vec::new();
         collect_search_files(&base, &base, None, &mut found, &mut left_out);
-        assert_eq!(left_out, ["credentials.json"], "named in the answer");
+        let want = ["credentials-prod/db.txt", "credentials.json", "secrets.d/a.conf"].map(|n| display_full(&base.join(n)));
+        assert_eq!(left_out, want, "named in the answer");
         let names: Vec<String> = found.iter().map(|p| display_rel(p, &base)).collect();
-        assert_eq!(names, ["b.txt", "credentials.ts"], "{start}");
+        assert_eq!(names, ["b.txt", "credentials-prod/client.ts", "credentials.ts"], "{start}");
     }
 }

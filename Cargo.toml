@@ -1,6 +1,6 @@
 [package]
 name = "engineerkit-cli"
-version = "0.1.20"
+version = "0.1.21"
 edition = "2021"
 description = "Fast native Rust file CLI for AI coding agents: token-efficient read, search and edit"
 license = "MIT"

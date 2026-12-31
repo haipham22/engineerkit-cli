@@ -1,3 +1,14 @@
+## [0.1.21] (2026-12-31)
+
+### 🐛 Bug Fixes
+
+* **cli (`ek grep`):** searches every folder and file given; only the last one was searched, without a word. With more than one, hits carry the full path. A path that does not exist stops the search
+* **cli (`ek grep`, `ek replace`):** `-g` reads filters as ripgrep does: `*.{ts,md}`, `!*.md`, `[!a]*.md` and `?` work, and a broken filter is an error; such filters used to find nothing, without a word. A filter with a `/` counts from the searched folder
+* **cli (`ek grep`, `ek replace`):** files in folders such as `credentials-prod/` are left out and named, as `ek read` refuses them; source code in them is still searched
+* **cli (`ek grep`, `ek replace`):** files left out are named with their folder, so the name can be used in the next command
+* **cli (all file commands):** `secrets.sh`, `.sql`, `.csv`, `.config`, `.jsonc`, `.hcl`, `.backup` and files in `secrets.d/` are sensitive like `secrets.yaml`; `rotate-secrets.sh` is not
+* **cli (`ek write`):** a new file called `APPROVED: notes.md`, with a space, gets that name
+
 ## [0.1.20] (2026-12-28)
 
 ### 🐛 Bug Fixes

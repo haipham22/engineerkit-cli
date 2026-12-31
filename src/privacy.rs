@@ -26,7 +26,7 @@ fn privacy_regexes() -> &'static [Regex] {
     static PATS: OnceLock<Vec<Regex>> = OnceLock::new();
     PATS.get_or_init(|| {
         // Any case: macOS and Windows disks open .ENV as .env.
-        [r"^\.env$", r"^\.env\.", r"\.env$", r"/\.env\.", r"credentials", r"secrets?\.(?:[\w-]+\.)*(?:ya?ml|json|toml|txt|ini|properties|conf|cfg|xml|tf|tfvars|bak|old|orig)$", r"\.pem$", r"\.key$", r"id_rsa", r"id_ed25519", r"(?:^|[^a-z0-9])id_(?:ec)?dsa"]
+        [r"^\.env$", r"^\.env\.", r"\.env$", r"/\.env\.", r"credentials", r"secrets?\.(?:[\w-]+\.)*(?:ya?ml|json|toml|txt|ini|properties|conf|cfg|xml|tf|tfvars|bak|old|orig|backup)$", r"(?:^|/)secrets?\.(?:[\w-]+\.)*(?:sh|sql|csv|config|jsonc|hcl)$", r"(?:^|/)secrets?\.d/", r"\.pem$", r"\.key$", r"id_rsa", r"id_ed25519", r"(?:^|[^a-z0-9])id_(?:ec)?dsa"]
             .iter().map(|p| Regex::new(&format!("(?i){p}")).unwrap()).collect()
     })
 }
@@ -35,7 +35,7 @@ fn is_safe_file(clean_path: &str) -> bool {
     let base = clean_path.rsplit('/').next().unwrap_or(clean_path).to_ascii_lowercase();
     static INNER: OnceLock<Regex> = OnceLock::new();
     base.ends_with(".example") || base.ends_with(".sample") || base.ends_with(".template")
-        || INNER.get_or_init(|| Regex::new(r"(?:credentials|secrets?)\.(?:[\w-]+\.)*(?:example|sample|template|schema|i18n)\.(?:ya?ml|json|toml|txt|ini|properties|conf|cfg|xml|tf|tfvars)$").unwrap()).is_match(&base)
+        || INNER.get_or_init(|| Regex::new(r"(?:credentials|secrets?)\.(?:[\w-]+\.)*(?:example|sample|template|schema|i18n)\.(?:ya?ml|json|toml|txt|ini|properties|conf|cfg|xml|tf|tfvars|sh|sql|csv|config|jsonc|hcl)$").unwrap()).is_match(&base)
 }
 
 /// A guide about credentials is prose; a file called just `credentials.md` may hold them. The kit's hook exempts the same names.
@@ -45,11 +45,14 @@ fn is_credentials_doc(base: &str) -> bool {
         && [".md", ".mdx", ".rst", ".adoc", ".html"].iter().any(|e| low.ends_with(e))
 }
 
-pub fn has_approval_prefix(path: &str) -> bool { path.starts_with(APPROVED_PREFIX) }
+/// `APPROVED: minutes.md`, with a space, is the name of a file and no approval.
+pub fn has_approval_prefix(path: &str) -> bool { path.strip_prefix(APPROVED_PREFIX).is_some_and(|rest| !rest.starts_with(' ')) }
+
+fn without_approval(path: &str) -> &str { if has_approval_prefix(path) { &path[APPROVED_PREFIX.len()..] } else { path } }
 
 pub fn is_privacy_sensitive(raw_path: &str) -> bool {
     if raw_path.is_empty() { return false; }
-    let stripped = raw_path.strip_prefix(APPROVED_PREFIX).unwrap_or(raw_path).replace('\\', "/");
+    let stripped = without_approval(raw_path).replace('\\', "/");
     let clean = percent_decode(&stripped);
     if is_safe_file(&clean) { return false; }
     let base = clean.rsplit('/').next().unwrap_or(&clean);
@@ -85,7 +88,7 @@ fn telling_part(full: &Path) -> String {
 /// The sensitive name behind a path: its own, or that of the file its links lead to.
 pub fn sensitive_target(raw_path: &str) -> Option<String> {
     if raw_path.is_empty() { return None; }
-    let plain = Path::new(raw_path.strip_prefix(APPROVED_PREFIX).unwrap_or(raw_path));
+    let plain = Path::new(without_approval(raw_path));
     let outside = plain.is_absolute() || plain.components().any(|c| c == std::path::Component::ParentDir);
     let own = match (outside, plain.parent(), plain.file_name()) {
         (true, Some(dir), Some(name)) => telling_part(&real_path(&dir.to_string_lossy()).join(name)),
@@ -104,11 +107,11 @@ pub fn left_out_note(names: &[String]) -> String {
 }
 
 /// Files a folder-wide search or replace leaves out: sensitive ones, but not source code such as `credentials.ts`,
-/// or a rename over the project would silently miss it.
-pub fn is_left_out_of_walks(name: &str) -> bool {
+/// or a rename over the project would silently miss it. `rel` is the path below the searched folder.
+pub fn is_left_out_of_walks(rel: &str) -> bool {
     static SOURCE: OnceLock<Regex> = OnceLock::new();
     let source = SOURCE.get_or_init(|| Regex::new(r"(?i)^[^.].*\.(tsx?|jsx?|[mc][jt]s|pyi?|go|rs|java|kts?|rb|php|cs|swift|dart|scala|vue|svelte|astro|c|cc|cpp|h|hpp|css|scss|less)$").unwrap());
-    is_privacy_sensitive(name) && !source.is_match(name)
+    is_privacy_sensitive(rel) && !source.is_match(rel.rsplit('/').next().unwrap_or(rel))
 }
 
 #[cfg(test)]

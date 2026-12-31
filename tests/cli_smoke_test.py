@@ -234,6 +234,24 @@ def main():
                                    ("sub", ["read", "../README.md"], 0), ("", ["grep", "K", "."], 0)):
             p = subprocess.run([BIN, *args], capture_output=True, text=True, timeout=15, env=base_env, cwd=os.path.join(repo, folder))
             assert p.returncode == code, (folder, args, p.returncode, p.stdout, p.stderr)
+
+        # 8. Every folder given is searched, filters work as in ripgrep, and files left out are named so that they can be opened
+        multi = os.path.join(tmp, "multi")
+        for name in ("a/a.txt", "b/b.md", "a/.env", "credentials-prod/db.txt"):
+            os.makedirs(os.path.dirname(os.path.join(multi, name)), exist_ok=True)
+            with open(os.path.join(multi, name), "w", encoding="utf-8") as fh:
+                fh.write("K=1\n")
+        for args, code, seen, unseen in ((["grep", "K", "a", "b"], 0, ("a/a.txt:1", "b/b.md:1", "left out, may hold secrets: a/.env"), ()),
+                                         (["grep", "K", "a", "gone"], 1, ("does not exist: gone",), ("a.txt",)),
+                                         (["grep", "K", ".", "-l", "-g", "*.{txt,rs}"], 0, ("a/a.txt",), ("b.md", "db.txt:")),
+                                         (["grep", "K", ".", "-g", "*.{txt"], 1, ("missing '}'",), ("a.txt",)),
+                                         (["replace", "K", "J", "a", "b", "-g", "[a"], 1, ("missing ']'",), ()),
+                                         (["replace", "K", "J", ".", "--dry-run"], 0, ("2 replacement(s)", "a/.env", "credentials-prod/db.txt"), ()),
+                                         (["write", "APPROVED: new.md", "--text", "hi"], 0, ("APPROVED: new.md",), ())):
+            p = subprocess.run([BIN, *args], capture_output=True, text=True, timeout=15, env=base_env, cwd=multi)
+            out = plain(p.stdout + p.stderr)
+            assert p.returncode == code and all(s in out for s in seen) and not any(s in out for s in unseen), (args, p.returncode, out)
+        assert os.path.exists(os.path.join(multi, "APPROVED: new.md"))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     import cli_ls_sort_test

@@ -1,6 +1,6 @@
 use crate::cli_output::{check_cli_privacy, condense_output, record_cli_metric, TARGETED_MAX_OUT};
 use crate::cli_style::{badge, consume_display_flag, fmt_path, paint, use_color, B_CYAN, B_YELLOW, CYAN, DIM, GREEN, YELLOW};
-use crate::fs_paths::{glob_regex, has_binary_ext, HEAVY_DIRS};
+use crate::fs_paths::{has_binary_ext, Glob, HEAVY_DIRS};
 use crate::privacy;
 use crate::symbol_scope::{scopes_for_file, Scope};
 use regex::{Regex, RegexBuilder};
@@ -11,21 +11,15 @@ use std::time::Instant;
 
 const MAX_SCAN_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
-struct GrepOpts { pat: Option<String>, scope_dir: String, glob_pat: Option<String>, ctx: usize, files_only: bool, fixed: bool, icase: bool, scope: bool, max_c: usize, max_count: usize }
+struct GrepOpts { pat: Option<String>, paths: Vec<String>, glob_pat: Option<String>, ctx: usize, files_only: bool, fixed: bool, icase: bool, scope: bool, max_c: usize, max_count: usize }
 
 fn is_scannable_file(p: &Path, name: &str) -> bool {
     p.is_file() && !has_binary_ext(name)
         && !p.metadata().map(|m| m.len() > MAX_SCAN_FILE_BYTES).unwrap_or(true)
 }
 
-fn glob_allows(base: &Path, p: &Path, name: &str, glob_rx: Option<&Regex>) -> bool {
-    let Some(grx) = glob_rx else { return true };
-    let rel = p.strip_prefix(base).unwrap_or(p).to_string_lossy().replace('\\', "/");
-    grx.is_match(name) || grx.is_match(&rel)
-}
-
 /// Like `grep -r`: a symlink is followed only when it is the path given, never inside the folder.
-fn collect_search_files(base: &Path, cur: &Path, glob_rx: Option<&Regex>, out: &mut Vec<PathBuf>, left_out: &mut Vec<String>) {
+fn collect_search_files(base: &Path, cur: &Path, glob: Option<&Glob>, out: &mut Vec<PathBuf>, left_out: &mut Vec<String>) {
     if cur.is_file() { out.push(cur.to_path_buf()); return; }
     let Ok(rd) = fs::read_dir(cur) else { return };
     let mut entries: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|x| x.path())).collect();
@@ -34,9 +28,11 @@ fn collect_search_files(base: &Path, cur: &Path, glob_rx: Option<&Regex>, out: &
         let Some(name) = p.file_name().and_then(|n| n.to_str()) else { continue };
         if p.is_symlink() { continue; }
         if p.is_dir() {
-            if !HEAVY_DIRS.contains(&name) { collect_search_files(base, &p, glob_rx, out, left_out); }
-        } else if is_scannable_file(&p, name) && glob_allows(base, &p, name, glob_rx) {
-            if privacy::is_left_out_of_walks(name) { left_out.push(display_rel(&p, base)); } else { out.push(p); }
+            if !HEAVY_DIRS.contains(&name) { collect_search_files(base, &p, glob, out, left_out); }
+        } else if is_scannable_file(&p, name) {
+            let rel = display_rel(&p, base);
+            if !glob.is_none_or(|g| g.allows(&rel)) { continue; }
+            if privacy::is_left_out_of_walks(&rel) { left_out.push(display_full(&p)); } else { out.push(p); }
         }
     }
 }
@@ -58,9 +54,9 @@ fn apply_grep_arg(args: &[String], i: usize, o: &mut GrepOpts) -> Result<usize, 
         ("-i" | "--ignore-case", _) => { o.icase = true; return Ok(1); }
         ("--scope", _) => { o.scope = true; return Ok(1); }
         (tok, _) if consume_display_flag(tok) => return Ok(1),
-        ("-h" | "--help", _) => { println!("Usage: ek grep <pattern> [dir_or_file] [-g <glob>] [-C <ctx>] [-m <max matches, all files>] [-l] [-F] [-i] [--scope]"); return Err(0); }
+        ("-h" | "--help", _) => { println!("Usage: ek grep <pattern> [dir_or_files...] [-g <glob>] [-C <ctx>] [-m <max matches, all files>] [-l] [-F] [-i] [--scope]"); return Err(0); }
         (tok, _) if !tok.starts_with('-') => {
-            if o.pat.is_none() { o.pat = Some(tok.to_string()); } else { o.scope_dir = tok.to_string(); }
+            if o.pat.is_none() { o.pat = Some(tok.to_string()); } else { o.paths.push(tok.to_string()); }
             return Ok(1);
         }
         _ => return Ok(1),
@@ -69,9 +65,10 @@ fn apply_grep_arg(args: &[String], i: usize, o: &mut GrepOpts) -> Result<usize, 
 }
 
 fn parse_grep_args(args: &[String]) -> Result<GrepOpts, i32> {
-    let mut o = GrepOpts { pat: None, scope_dir: ".".to_string(), glob_pat: None, ctx: 0, files_only: false, fixed: false, icase: false, scope: false, max_c: TARGETED_MAX_OUT, max_count: usize::MAX };
+    let mut o = GrepOpts { pat: None, paths: Vec::new(), glob_pat: None, ctx: 0, files_only: false, fixed: false, icase: false, scope: false, max_c: TARGETED_MAX_OUT, max_count: usize::MAX };
     let mut i = 0usize;
     while i < args.len() { i += apply_grep_arg(args, i, &mut o)?; }
+    if o.paths.is_empty() { o.paths.push(".".to_string()); }
     Ok(o)
 }
 
@@ -81,6 +78,12 @@ pub(crate) fn display_rel(fp: &Path, base_path: &Path) -> String {
     } else {
         fp.strip_prefix(base_path).unwrap_or(fp).to_string_lossy().replace('\\', "/")
     }
+}
+
+/// A path as the user can type it again.
+pub(crate) fn display_full(fp: &Path) -> String {
+    let full = fp.to_string_lossy().replace('\\', "/");
+    full.strip_prefix("./").map(str::to_string).unwrap_or(full)
 }
 
 /// Marks lines to keep (the first `limit` matches + context) and returns every 0-based match index; stops at the first match when `files_only`.
@@ -120,12 +123,11 @@ fn render_hits(lines: &[&str], keep: &[bool], rel: &str, rx: &Regex, out_lines: 
 #[derive(Default)]
 struct ScanTally { match_count: usize, shown: usize, file_hits: usize, raw_scanned: usize, out_lines: Vec<String> }
 
-fn scan_file(fp: &Path, base_path: &Path, rx: &Regex, o: &GrepOpts, t: &mut ScanTally) {
+fn scan_file(fp: &Path, rel: &str, rx: &Regex, o: &GrepOpts, t: &mut ScanTally) {
     let Ok(bytes) = fs::read(fp) else { return };
     if bytes.iter().take(512).any(|&b| b == 0) { return; }
     let text = String::from_utf8_lossy(&bytes);
     t.raw_scanned += text.len();
-    let rel = display_rel(fp, base_path);
     let lines: Vec<&str> = text.lines().collect();
     let room = o.max_count - t.shown;
     let (keep, hits) = mark_matches(&lines, rx, o.ctx, o.files_only, room);
@@ -135,11 +137,11 @@ fn scan_file(fp: &Path, base_path: &Path, rx: &Regex, o: &GrepOpts, t: &mut Scan
     let shown = &hits[..hits.len().min(room)];
     if shown.is_empty() { return; }
     t.shown += shown.len();
-    if o.files_only { t.out_lines.push(paint(CYAN, &rel)); return; }
-    render_hits(&lines, &keep, &rel, rx, &mut t.out_lines);
+    if o.files_only { t.out_lines.push(paint(CYAN, rel)); return; }
+    render_hits(&lines, &keep, rel, rx, &mut t.out_lines);
     if o.scope {
         let name = fp.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        render_scopes(name, &text, &rel, shown, &mut t.out_lines);
+        render_scopes(name, &text, rel, shown, &mut t.out_lines);
     }
 }
 
@@ -147,18 +149,22 @@ pub fn run_cli_grep(args: &[String]) -> i32 {
     let t0 = Instant::now();
     let mut o = match parse_grep_args(args) { Ok(o) => o, Err(code) => return code };
     let Some(raw_pat) = o.pat.take() else { eprintln!("error: ek grep requires <pattern>"); return 2 };
-    let clean_dir = match check_cli_privacy(&o.scope_dir) { Ok(p) => p, Err(msg) => { eprintln!("error: {msg}"); return 2; } };
+    let bases: Result<Vec<&str>, String> = o.paths.iter().map(|p| check_cli_privacy(p)).collect();
+    let bases = match bases { Ok(b) => b, Err(msg) => { eprintln!("error: {msg}"); return 2; } };
     let expr = if o.fixed { regex::escape(&raw_pat) } else { raw_pat };
     let rx = match RegexBuilder::new(&expr).case_insensitive(o.icase).build() { Ok(r) => r, Err(e) => { eprintln!("error: invalid regex: {e}"); return 1; } };
-    let glob_rx = o.glob_pat.as_deref().and_then(glob_regex);
-    let base_path = Path::new(clean_dir);
-    if !base_path.exists() { eprintln!("error: path does not exist: {clean_dir}"); return 1; }
-    let (mut files, mut left_out) = (Vec::new(), Vec::new());
-    collect_search_files(base_path, base_path, glob_rx.as_ref(), &mut files, &mut left_out);
-
-    let mut t = ScanTally::default();
-    for fp in &files { scan_file(fp, base_path, &rx, &o, &mut t); }
-    let (hdr, p_disp) = (badge(B_CYAN, "🔍", "GREP"), fmt_path(clean_dir));
+    let glob = match o.glob_pat.as_deref().map(Glob::new).transpose() { Ok(g) => g, Err(e) => { eprintln!("error: {e}"); return 1; } };
+    if let Some(missing) = bases.iter().find(|b| !Path::new(b).exists()) { eprintln!("error: path does not exist: {missing}"); return 1; }
+    let (mut t, mut left_out) = (ScanTally::default(), Vec::new());
+    for base in bases.iter().map(Path::new) {
+        let mut files = Vec::new();
+        collect_search_files(base, base, glob.as_ref(), &mut files, &mut left_out);
+        for fp in &files {
+            let rel = if bases.len() > 1 { display_full(fp) } else { display_rel(fp, base) };
+            scan_file(fp, &rel, &rx, &o, &mut t);
+        }
+    }
+    let (hdr, p_disp) = (badge(B_CYAN, "🔍", "GREP"), bases.iter().map(|b| fmt_path(b)).collect::<Vec<_>>().join(", "));
     let body = if t.match_count == 0 {
         format!("{hdr} 0 match(es) under {p_disp}\n{}", paint(DIM, "(no matches)"))
     } else {

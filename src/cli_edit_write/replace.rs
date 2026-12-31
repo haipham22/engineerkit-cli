@@ -1,6 +1,7 @@
 use crate::cli_output::{check_cli_privacy, record_cli_metric};
 use crate::cli_style::{badge, consume_display_flag, fmt_path, paint, use_color, B_CYAN, CYAN, DIM, GREEN, RED};
-use crate::fs_paths::{glob_regex, has_binary_ext, HEAVY_DIRS};
+use crate::cli_grep::{display_full, display_rel};
+use crate::fs_paths::{has_binary_ext, Glob, HEAVY_DIRS};
 use crate::privacy;
 use crate::user_diff;
 use regex::Regex;
@@ -37,14 +38,11 @@ fn parse_args(args: &[String]) -> Result<ReplaceArgs, i32> {
     Ok(a)
 }
 
-fn is_candidate_file(p: &Path, name: &str, base: &Path, glob_rx: Option<&Regex>) -> bool {
-    if !p.is_file() || has_binary_ext(name) { return false; }
-    let Some(grx) = glob_rx else { return true };
-    let rel = p.strip_prefix(base).unwrap_or(p).to_string_lossy().replace('\\', "/");
-    grx.is_match(name) || grx.is_match(&rel)
+fn is_candidate_file(p: &Path, rel: &str, glob: Option<&Glob>) -> bool {
+    p.is_file() && !has_binary_ext(rel) && glob.is_none_or(|g| g.allows(rel))
 }
 
-fn collect_targets(cur: &Path, base: &Path, glob_rx: Option<&Regex>, out: &mut Vec<PathBuf>, left_out: &mut Vec<String>) {
+fn collect_targets(cur: &Path, base: &Path, glob: Option<&Glob>, out: &mut Vec<PathBuf>, left_out: &mut Vec<String>) {
     if cur.is_file() { out.push(cur.to_path_buf()); return; }
     let Ok(rd) = fs::read_dir(cur) else { return };
     for e in rd.flatten() {
@@ -52,9 +50,12 @@ fn collect_targets(cur: &Path, base: &Path, glob_rx: Option<&Regex>, out: &mut V
         let Some(name) = p.file_name().and_then(|n| n.to_str()) else { continue };
         if p.is_symlink() { continue; } // it may lead out of the folder
         if p.is_dir() {
-            if !HEAVY_DIRS.contains(&name) { collect_targets(&p, base, glob_rx, out, left_out); }
-        } else if is_candidate_file(&p, name, base, glob_rx) {
-            if privacy::is_left_out_of_walks(name) { left_out.push(crate::cli_grep::display_rel(&p, base)); } else { out.push(p); }
+            if !HEAVY_DIRS.contains(&name) { collect_targets(&p, base, glob, out, left_out); }
+            continue;
+        }
+        let rel = display_rel(&p, base);
+        if is_candidate_file(&p, &rel, glob) {
+            if privacy::is_left_out_of_walks(&rel) { left_out.push(display_full(&p)); } else { out.push(p); }
         }
     }
 }
@@ -98,11 +99,11 @@ fn replace_all_files(mut a: ReplaceArgs, t0: Instant) -> Result<(), i32> {
     if a.paths.is_empty() { a.paths.push(".".to_string()); }
     let rx = build_regex(&p_str, a.use_rx)?;
     let rep = replacement_for(&r_str, a.use_rx);
-    let glob_rx = a.glob.as_deref().and_then(glob_regex);
+    let glob = a.glob.as_deref().map(Glob::new).transpose().map_err(|e| { eprintln!("error: {e}"); 1 })?;
     let (mut files, mut left_out) = (Vec::new(), Vec::new());
     for raw_p in &a.paths {
         let bp = Path::new(check_cli_privacy(raw_p).map_err(|m| { eprintln!("error: {m}"); 2 })?);
-        collect_targets(bp, bp, glob_rx.as_ref(), &mut files, &mut left_out);
+        collect_targets(bp, bp, glob.as_ref(), &mut files, &mut left_out);
     }
     let per_file: Vec<(String, usize)> = files.iter().filter_map(|fp| replace_in_file(fp, &rx, &rep, a.dry_run)).collect();
     let receipt = render_receipt(&p_str, &r_str, a.dry_run, &per_file) + &privacy::left_out_note(&left_out);
